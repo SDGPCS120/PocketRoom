@@ -11,7 +11,7 @@ import io.flutter.plugin.common.EventChannel
  * all events are dispatched on the main thread so Flutter can receive them.
  *
  * Event format (Map):
- *   { "type": "sessionReady" | "trackingStateChanged" | "error",
+ *   { "type": eventName,
  *     "data": { ... } }
  */
 class ArEventEmitter : EventChannel.StreamHandler {
@@ -33,6 +33,24 @@ class ArEventEmitter : EventChannel.StreamHandler {
 
     fun emitTrackingStateChanged(state: String) {
         emit(mapOf("type" to "trackingStateChanged", "data" to mapOf("state" to state)))
+    }
+
+    fun emitObjectPlaced(id: String, x: Float, y: Float, z: Float) {
+        emit(mapOf(
+            "type" to "objectPlaced",
+            "data" to mapOf(
+                "id" to id,
+                "position" to mapOf("x" to x.toDouble(), "y" to y.toDouble(), "z" to z.toDouble()),
+            ),
+        ))
+    }
+
+    fun emitObjectRemoved(id: String) {
+        emit(mapOf("type" to "objectRemoved", "data" to mapOf("id" to id)))
+    }
+
+    fun emitObjectsCleared() {
+        emit(mapOf("type" to "objectsCleared", "data" to emptyMap<String, Any>()))
     }
 
     fun emitError(message: String) {

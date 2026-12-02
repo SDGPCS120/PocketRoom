@@ -56,6 +56,27 @@
 
 ---
 
+### Phase 2 channel contract
+
+The existing channels remain `cool_ar/ar/session` and `cool_ar/ar/events`.
+Placement and registry mutations execute on the render thread. The event
+channel delivers successful changes in that order.
+
+| Command | Arguments | Result |
+|---|---|---|
+| `placeObject` | Existing cube configuration | `null` after arming the next tap. Placement is confirmed separately. |
+| `removeObject` | `{id: String}` | `bool`, true when an existing object and its anchor were removed. |
+| `clearObjects` | None | `int` count of removed objects. |
+
+| Event type | Data |
+|---|---|
+| `objectPlaced` | `{id: String, position: {x: double, y: double, z: double}}`, coordinates in session meters at placement. |
+| `objectRemoved` | `{id: String}` |
+| `objectsCleared` | Empty map. Sent when objects are cleared, including during session teardown. |
+
+Each cube has its own local anchor. IDs and positions are scoped to the
+current session.
+
 ## 3. Technology Stack Decisions
 
 | Subsystem | Android Choice | iOS Choice (Future) | Justification |

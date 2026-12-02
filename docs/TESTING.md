@@ -120,6 +120,18 @@ mode and which device checks passed in [STATE.md](STATE.md).
 
 ---
 
+### Phase 2 object registry retest
+
+On the ARM64 release example, place three cubes at visibly different floor
+locations. Move around them and confirm each stays in place. Tap **Remove
+Last** and confirm only the most recent cube disappears and the count becomes
+two. Tap **Clear All** and confirm the remaining cubes disappear. Place one
+more cube to verify that clearing leaves the session usable.
+
+In Logcat, check for the `ArManager` placement, removal, and clear messages.
+
+---
+
 ## 6. Pre-Commit Verification Gate
 
 Before committing any code or declaring a task complete:

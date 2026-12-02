@@ -47,7 +47,8 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
   bool _sessionReady = false;
   ARTrackingState _trackingState = ARTrackingState.paused;
   String? _lastError;
-  int _cubesPlaced = 0;
+  final _placedObjects = <String, ARPlacedObject>{};
+  bool _sceneCommandPending = false;
 
   StreamSubscription<AREvent>? _eventSub;
 
@@ -77,6 +78,14 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
         } else {
           setState(() => _trackingState = trackingState);
         }
+      case AREventType.objectPlaced:
+        final object = event.placedObject;
+        if (object == null) return;
+        setState(() => _placedObjects[object.id] = object);
+      case AREventType.objectRemoved:
+        setState(() => _placedObjects.remove(event.objectId));
+      case AREventType.objectsCleared:
+        setState(_placedObjects.clear);
       case AREventType.error:
         setState(() => _lastError = event.errorMessage);
     }
@@ -87,21 +96,28 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
     try {
       await _session.placeObject(
         CubeConfig(
-          color: _cubeColors[_cubesPlaced % _cubeColors.length],
+          color: _cubeColors[_placedObjects.length % _cubeColors.length],
           size: 0.1,
         ),
       );
-      if (mounted) {
-        setState(() {
-          _cubesPlaced++;
-        });
-      }
     } on PlatformException catch (e) {
       if (mounted) {
         setState(() {
           _lastError = e.message;
         });
       }
+    }
+  }
+
+  Future<void> _updateScene(Future<void> Function() command) async {
+    if (_sceneCommandPending) return;
+    setState(() => _sceneCommandPending = true);
+    try {
+      await command();
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _lastError = error.message);
+    } finally {
+      if (mounted) setState(() => _sceneCommandPending = false);
     }
   }
 
@@ -187,23 +203,42 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
             ),
           ),
 
-          // Cube count (bottom left)
-          if (_cubesPlaced > 0)
+          if (_placedObjects.isNotEmpty)
             Positioned(
-              bottom: MediaQuery.of(context).padding.bottom + 16,
+              bottom: MediaQuery.of(context).padding.bottom + 80,
               left: 16,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Cubes: $_cubesPlaced',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+              right: 16,
+              child: Center(
+                child: Material(
+                  color: colors.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Cubes: ${_placedObjects.length}'),
+                        TextButton(
+                          onPressed: _sceneCommandPending
+                              ? null
+                              : () => _updateScene(() async {
+                                  await _session.removeObject(
+                                    _placedObjects.keys.last,
+                                  );
+                                }),
+                          child: const Text('Remove Last'),
+                        ),
+                        TextButton(
+                          onPressed: _sceneCommandPending
+                              ? null
+                              : () => _updateScene(() async {
+                                  await _session.clearObjects();
+                                }),
+                          child: const Text('Clear All'),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),

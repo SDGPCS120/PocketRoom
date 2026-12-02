@@ -2,7 +2,7 @@
 
 **Last Updated:** December 2, 2026
 
-**Current Milestone:** Phase 1.5 (Plugin Restructuring). Implementation and automated checks passed. Camera startup, floor detection, and anchored placement passed on the Galaxy M31 in release mode. The remaining device checks are open before Phase 2.
+**Current implementation milestone:** Phase 2 (Object Placement and Registry). Phase 1.5 release placement passed on the Galaxy M31. Its remaining device sign-off checks are still open.
 
 ---
 
@@ -29,6 +29,13 @@ The Phase 1 Android prototype was previously verified on device for camera passt
 - Built, signature-verified, and installed the ARM64 release example on the same M31. Logcat confirmed ARCore session startup.
 - In the release scan, Logcat confirmed seven successful anchored cube placements. The capture contained no low VIO frequency warnings or skipped-frame messages and one tracking loss event. This verifies surface placement on the M31 in release mode. Pause/resume and the rest of the device runbook still need sign-off.
 
+### Phase 2 Verification
+
+- The Android registry gives every successfully placed cube a native UUID and a distinct local anchor. Flutter receives its position in meters and updates the example from native events.
+- Removal and clearing detach anchors on the GL thread. The engine keeps the registry when rebuilding only the GL resources and clears it when the AR session is destroyed.
+- Flutter analysis passed with no issues. Four package tests and two example widget tests passed. The Android debug APK and ARM64 release APK built successfully, and the release passed signature verification.
+- M31 release Logcat confirmed multiple placements, individual removals down to zero, Clear All with up to 17 cubes, and successful placement after clearing. Multi-cube stability while moving still needs visual confirmation.
+
 ### Previously Verified Phase 1 Capabilities
 - [x] **Platform Channel Bridge:** Flutter hosts native `AndroidView` via `ArPlatformViewFactory` / `ArPlatformView`.
 - [x] **Channel Communication:**
@@ -53,8 +60,8 @@ The Phase 1 Android prototype was previously verified on device for camera passt
 | Item | Current State | Planned Target | Target Phase |
 |---|---|---|---|
 | **Renderer Engine** | Handwritten OpenGL ES 2.0 (`BackgroundRenderer`, `CubeRenderer`) | Google Filament (`SurfaceView` integration) | Phase 3 |
-| **Object Management** | Single `pendingCubeConfig` / basic `placedCubes` list | Formal `ObjectRegistry` & `AnchorManager` with native UUIDs | Phase 2 |
-| **Tap Handling** | Raw `queuedTap` touch event in `ArManager` | Dedicated `GestureManager` with hit-test coordinate translation | Phase 2 / Phase 4 |
+| **Object Management** | `ObjectRegistry` and `AnchorManager` with native UUIDs, per-object anchors, and remove/clear operations | Verify multiple anchors and removal on a phone | Phase 2 |
+| **Tap Handling** | View-local tap coordinates passed to the GL thread for hit testing | Dedicated gesture handling for object manipulation | Phase 4 |
 | **Package Structure** | Android plugin with a standalone `example/` harness | Physical device sign-off for the packaged plugin | Phase 1.5 |
 
 ---
@@ -70,8 +77,10 @@ The Phase 1 Android prototype was previously verified on device for camera passt
 - [ ] Verify background and resume, plus recovery after deliberately covering the camera.
 - [ ] Run the anchor drift and five-minute memory/performance checks in [TESTING.md](TESTING.md#5-tier-4-physical-device-verification-runbook).
 
-### Next (Phase 2: Object Placement & Registry)
-- [ ] Refactor `ArManager` to extract `AnchorManager` and `ObjectRegistry`.
-- [ ] Implement native UUID generation for placed objects and emit `objectPlaced(id, position)` to Flutter.
-- [ ] Add `removeObject(id)` and `clearObjects()` to Dart `ARSession` and native `ArMethodChannelHandler`.
-- [ ] Verify multi-cube placement stability with independent anchors under continuous tracking movement.
+### Current (Phase 2: Object Placement & Registry)
+- [x] Extract `AnchorManager` and `ObjectRegistry` from `ArManager`.
+- [x] Generate native UUIDs and emit `objectPlaced(id, position)` after successful placement.
+- [x] Add `removeObject(id)` and `clearObjects()` to the Dart API and Android channel handler.
+- [x] Exercise placement and removal event handling in automated tests and build the Android debug and ARM64 release APKs.
+- [x] Verify multiple placements, Remove Last, Clear All, and placement after clearing on the M31 with Logcat.
+- [ ] Confirm independent anchors stay in place while moving around multiple cubes.

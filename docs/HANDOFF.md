@@ -18,6 +18,12 @@
 
 ## Latest Session Handoff Notes
 
+### Phase 2 implementation (2026-12-02)
+
+- Android owns cube UUIDs and anchors. See the [channel contract](ARCHITECTURE.md#phase-2-channel-contract) for the placement, removal, and clear events. The example shows confirmed placements and exposes Remove Last and Clear All.
+- Flutter analysis, four package tests, two example widget tests, and both Android builds passed. Installed the signed ARM64 release APK and confirmed ARCore startup on the Galaxy M31.
+- M31 Logcat confirmed multiple placements, individual removals down to zero, clearing up to 17 cubes at once, and successful placement after clearing. Confirm visual anchor stability while moving around multiple cubes. Phase 1.5 device sign-off remains open.
+
 ### Date: 2026-12-02
 
 - Captured the M31 debug Logcat baseline and installed the ARM64 release example. ARCore startup was confirmed on the device.

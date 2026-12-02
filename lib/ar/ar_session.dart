@@ -44,21 +44,29 @@ class ARSession {
         }
       },
       onError: (dynamic error) {
-        _eventController.add(AREvent(
-          type: AREventType.error,
-          data: {'message': error.toString()},
-        ));
+        _eventController.add(
+          AREvent(type: AREventType.error, data: {'message': error.toString()}),
+        );
       },
     );
   }
 
-  /// Place a colored cube at the user's last tap location.
+  /// Set the cube configuration for the next successful surface tap.
   ///
   /// The native side performs a hit-test against detected planes
-  /// and places the cube at the intersection point.
+  /// and emits [AREventType.objectPlaced] after placement succeeds.
   Future<void> placeObject(CubeConfig config) async {
     await _methodChannel.invokeMethod('placeObject', config.toMap());
   }
+
+  /// Remove an object by its session-scoped ID. Returns false if absent.
+  Future<bool> removeObject(String id) async =>
+      await _methodChannel.invokeMethod<bool>('removeObject', {'id': id}) ??
+      false;
+
+  /// Remove all objects from this session and return the number removed.
+  Future<int> clearObjects() async =>
+      await _methodChannel.invokeMethod<int>('clearObjects') ?? 0;
 
   /// Clean up resources.
   ///

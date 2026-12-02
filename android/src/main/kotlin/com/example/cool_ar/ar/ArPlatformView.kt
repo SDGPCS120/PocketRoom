@@ -3,6 +3,7 @@ package com.example.cool_ar.ar
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.opengl.GLSurfaceView
+import android.view.MotionEvent
 import android.view.View
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.platform.PlatformView
@@ -62,14 +63,26 @@ class ArPlatformView(
         glSurfaceView.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
         glSurfaceView.setRenderer(arManager)
         glSurfaceView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-        methodChannelHandler = ArMethodChannelHandler(messenger, arManager, ::stopSession)
+        methodChannelHandler = ArMethodChannelHandler(
+            messenger, arManager, ::queueCommand, ::stopSession,
+        )
 
         // Forward touch events to ArManager for hit-testing
         @SuppressLint("ClickableViewAccessibility")
         glSurfaceView.setOnTouchListener { _, event ->
-            arManager.onTouch(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP && shouldResume) {
+                val x = event.x
+                val y = event.y
+                queueCommand { arManager.onTap(x, y) }
+            }
             true
         }
+    }
+
+    private fun queueCommand(command: () -> Unit): Boolean {
+        if (sessionStopped || renderThreadDetached) return false
+        glSurfaceView.queueEvent { command() }
+        return true
     }
 
     override fun getView(): View = glSurfaceView

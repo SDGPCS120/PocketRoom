@@ -1,5 +1,7 @@
 package com.example.cool_ar.ar
 
+import android.os.Handler
+import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -7,19 +9,16 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Handles Flutter MethodChannel calls and delegates them to [ArManager].
  *
- * Supported methods:
- * - `placeObject` — places a cube at the next tap's hit-test location
- * - `dispose` — cleans up the AR session
- *
- * No `initialize` method — the session starts automatically with the view.
- * No `removeObject` — not needed for Phase 1.
+ * Spatial commands run on the renderer thread. Results return on the main thread.
  */
 class ArMethodChannelHandler(
     messenger: BinaryMessenger,
     private val arManager: ArManager,
+    private val queueCommand: (() -> Unit) -> Boolean,
     private val stopSession: () -> Unit,
 ) : MethodChannel.MethodCallHandler {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(messenger, "cool_ar/ar/session")
 
     init {
@@ -44,12 +43,25 @@ class ArMethodChannelHandler(
                         floatArrayOf(0.3f, 0.7f, 0.3f, 1.0f) // default green
                     }
 
-                    arManager.placeObject(color, size.toFloat())
-                    result.success(null)
+                    runOnRenderer(result) {
+                        arManager.placeObject(color, size.toFloat())
+                        null
+                    }
                 } catch (e: Exception) {
                     result.error("PLACE_ERROR", e.message, null)
                 }
             }
+
+            "removeObject" -> {
+                val id = (call.arguments as? Map<*, *>)?.get("id") as? String
+                if (id.isNullOrBlank()) {
+                    result.error("INVALID_ID", "A placed object ID is required.", null)
+                } else {
+                    runOnRenderer(result) { arManager.removeObject(id) }
+                }
+            }
+
+            "clearObjects" -> runOnRenderer(result) { arManager.clearObjects() }
 
             "dispose" -> {
                 stopSession()
@@ -57,6 +69,19 @@ class ArMethodChannelHandler(
             }
 
             else -> result.notImplemented()
+        }
+    }
+
+    private fun runOnRenderer(result: MethodChannel.Result, command: () -> Any?) {
+        if (!queueCommand {
+            try {
+                val value = command()
+                mainHandler.post { result.success(value) }
+            } catch (e: Exception) {
+                mainHandler.post { result.error("AR_COMMAND_FAILED", e.message, null) }
+            }
+        }) {
+            result.error("AR_UNAVAILABLE", "The AR view is not active.", null)
         }
     }
 

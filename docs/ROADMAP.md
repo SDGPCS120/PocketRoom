@@ -33,7 +33,7 @@
   - Basic camera background feed & prototype cube rendering
 - **Status:** Completed & Verified.
 
-### Phase 1.5: Plugin Package Restructuring (Current Milestone)
+### Phase 1.5: Plugin Package Restructuring
 - **Goal:** Establish the reusable Flutter Plugin package boundary early rather than deferring to Phase 10.
 - **Deliverables:**
   - Convert project structure to standard Flutter Plugin format (`lib/`, `android/`, `ios/`).
@@ -42,7 +42,7 @@
 - **Status:** Plugin and Android example implemented. Analysis, tests, and APK builds passed.
 - **Completion checks:** The example app passes analysis, tests, and an Android debug build. A supported Android device confirms camera startup, plane detection, cube placement, and pause/resume.
 
-### Phase 2: Object Placement
+### Phase 2: Object Placement (Current Implementation)
 - **Goal:** Native anchor management and procedural object placement.
 - **Deliverables:**
   - Native hit testing on plane polygon
@@ -50,7 +50,7 @@
   - One anchor per placed object for independent movement and persistence
   - Placed object registry (`ObjectRegistry`, `AnchorManager`)
   - Remove / clear placed objects via MethodChannel
-- **Status:** Planned after Phase 1.5. The prototype already performs plane hit tests and places cubes. Stable IDs, the registry, and remove/clear operations are still pending.
+- **Status:** Implemented and verified by analysis, tests, and Android builds. On the Galaxy M31, the ARM64 release placed and removed multiple cubes, cleared up to 17 at once, and placed new cubes after clearing. Visual anchor stability and the remaining device runbook checks are open.
 
 ### Phase 3: GLB Asset Pipeline
 - **Goal:** Replace procedural cubes with real 3D furniture models.

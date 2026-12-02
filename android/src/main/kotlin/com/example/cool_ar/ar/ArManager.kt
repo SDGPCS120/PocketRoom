@@ -4,12 +4,8 @@ import android.app.Activity
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
-import android.view.MotionEvent
 import com.google.ar.core.*
 import com.google.ar.core.exceptions.*
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -36,7 +32,7 @@ class ArManager(
 
     private var session: Session? = null
     private var sessionConfigured = false
-    @Volatile
+    private var sessionReadySent = false
     private var sessionResumed = false
 
     // Display rotation helper
@@ -45,16 +41,17 @@ class ArManager(
     // Camera background renderer
     private var backgroundRenderer: BackgroundRenderer? = null
 
-    // Placed cubes: anchor + color + size
-    private val placedCubes = mutableListOf<PlacedCube>()
+    private val anchors = AnchorManager()
+    private val objects = ObjectRegistry(anchors)
+    private val viewMatrix = FloatArray(16)
+    private val projectionMatrix = FloatArray(16)
+    private val modelMatrix = FloatArray(16)
 
     // Pending cube config from Flutter (set by placeObject, consumed on next frame)
-    @Volatile
     private var pendingCubeConfig: CubeConfig? = null
 
     // Queued tap for hit-test (set by touch handler)
-    @Volatile
-    private var queuedTap: MotionEvent? = null
+    private var queuedTap: Tap? = null
 
     // Track previous tracking state to avoid spamming events
     private var lastTrackingState: TrackingState? = null
@@ -62,13 +59,8 @@ class ArManager(
     // Simple cube renderer
     private var cubeRenderer: CubeRenderer? = null
 
-    /**
-     * Called by [ArPlatformView] when the view receives a touch event.
-     */
-    fun onTouch(event: MotionEvent) {
-        if (event.action == MotionEvent.ACTION_UP) {
-            queuedTap = event
-        }
+    fun onTap(x: Float, y: Float) {
+        queuedTap = Tap(x, y)
     }
 
     /**
@@ -87,28 +79,19 @@ class ArManager(
             backgroundRenderer = BackgroundRenderer()
             cubeRenderer = CubeRenderer()
 
-            val arSession = Session(activity)
-            val arConfig = Config(arSession).apply {
-                planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
-                updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-                // Depth is not needed for Phase 1
-                depthMode = Config.DepthMode.DISABLED
+            if (session == null) {
+                val arSession = Session(activity)
+                session = arSession
+                val arConfig = Config(arSession).apply {
+                    planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
+                    updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+                    depthMode = Config.DepthMode.DISABLED
+                }
+                arSession.configure(arConfig)
+                sessionConfigured = true
+                displayRotationHelper = DisplayRotationHelper(activity)
             }
-            arSession.configure(arConfig)
-            session = arSession
-            sessionConfigured = true
-
-            displayRotationHelper = DisplayRotationHelper(activity)
-            displayRotationHelper?.onResume()
-
-            // Resume immediately — the session starts paused and onDrawFrame
-            // is already firing on this GL thread. Without this, every frame
-            // throws SessionPausedException.
-            arSession.resume()
-            sessionResumed = true
-
-            eventEmitter.emitSessionReady()
-            Log.i(TAG, "ARCore session created and resumed successfully")
+            resume()
         } catch (e: UnavailableArcoreNotInstalledException) {
             eventEmitter.emitError("ARCore is not installed")
             Log.e(TAG, "ARCore not installed", e)
@@ -167,16 +150,13 @@ class ArManager(
             handleTap(frame)
 
             // Get view and projection matrices
-            val viewMatrix = FloatArray(16)
-            val projectionMatrix = FloatArray(16)
             camera.getViewMatrix(viewMatrix, 0)
             camera.getProjectionMatrix(projectionMatrix, 0, 0.1f, 100.0f)
 
             // Draw all placed cubes
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-            for (cube in placedCubes) {
+            for (cube in objects.placedCubes) {
                 if (cube.anchor.trackingState == TrackingState.TRACKING) {
-                    val modelMatrix = FloatArray(16)
                     cube.anchor.pose.toMatrix(modelMatrix, 0)
                     cubeRenderer?.draw(modelMatrix, viewMatrix, projectionMatrix, cube.color, cube.size)
                 }
@@ -194,33 +174,50 @@ class ArManager(
         val tap = queuedTap ?: return
         queuedTap = null
 
+        val anchor = anchors.createAtTap(frame, tap.x, tap.y) ?: return
         val config = pendingCubeConfig ?: CubeConfig(
-            floatArrayOf(0.3f, 0.7f, 0.3f, 1.0f), // default green
-            0.1f
+            floatArrayOf(0.3f, 0.7f, 0.3f, 1.0f),
+            0.1f,
         )
         pendingCubeConfig = null
-
-        // Hit test against detected planes
-        val hitResults = frame.hitTest(tap)
-        for (hit in hitResults) {
-            val trackable = hit.trackable
-            if (trackable is Plane && trackable.isPoseInPolygon(hit.hitPose)) {
-                val anchor = hit.createAnchor()
-                placedCubes.add(PlacedCube(anchor, config.color, config.size))
-                Log.i(TAG, "Cube placed at anchor. Total cubes: ${placedCubes.size}")
-                break // Place only at the first valid hit
-            }
-        }
+        val cube = objects.add(anchor, config.color, config.size)
+        val position = anchor.pose
+        eventEmitter.emitObjectPlaced(cube.id, position.tx(), position.ty(), position.tz())
+        Log.i(TAG, "Cube placed at anchor. Total cubes: ${objects.placedCubes.size}")
     }
 
-    // ─── Lifecycle ─────────────────────────────────────────────────────────
+    fun removeObject(id: String): Boolean {
+        val removed = objects.remove(id)
+        if (removed) {
+            eventEmitter.emitObjectRemoved(id)
+            Log.i(TAG, "Cube removed. Total cubes: ${objects.placedCubes.size}")
+        }
+        return removed
+    }
+
+    fun clearObjects(): Int {
+        queuedTap = null
+        pendingCubeConfig = null
+        val count = objects.clear()
+        if (count > 0) {
+            eventEmitter.emitObjectsCleared()
+            Log.i(TAG, "Cleared $count cubes")
+        }
+        return count
+    }
 
     fun resume() {
+        if (sessionResumed || !sessionConfigured) return
         session?.let { s ->
             try {
                 s.resume()
                 sessionResumed = true
                 displayRotationHelper?.onResume()
+                if (!sessionReadySent) {
+                    sessionReadySent = true
+                    eventEmitter.emitSessionReady()
+                    Log.i(TAG, "ARCore session created and resumed successfully")
+                }
             } catch (e: CameraNotAvailableException) {
                 eventEmitter.emitError("Camera not available on resume")
                 Log.e(TAG, "Camera not available on resume", e)
@@ -229,24 +226,23 @@ class ArManager(
     }
 
     fun pause() {
+        queuedTap = null
+        if (!sessionResumed) return
         sessionResumed = false
         displayRotationHelper?.onPause()
         session?.pause()
     }
 
     fun destroy() {
-        // Clean up anchors
-        for (cube in placedCubes) {
-            cube.anchor.detach()
-        }
-        placedCubes.clear()
+        clearObjects()
+        pause()
         session?.close()
         session = null
+        sessionConfigured = false
+        sessionReadySent = false
+        lastTrackingState = null
     }
 
-    // ─── Inner types ──────────────────────────────────────────────────────
-
     private data class CubeConfig(val color: FloatArray, val size: Float)
-
-    private data class PlacedCube(val anchor: Anchor, val color: FloatArray, val size: Float)
+    private data class Tap(val x: Float, val y: Float)
 }
