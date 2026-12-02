@@ -6,7 +6,7 @@ import 'ar_session.dart';
 
 /// A widget that hosts the native AR camera view.
 ///
-/// On Android, this embeds an `ArSceneView` via Hybrid Composition.
+/// On Android, this embeds the plugin's native OpenGL surface.
 /// On iOS (future), this would use `UiKitView` with an ARKit scene.
 ///
 /// The AR session starts automatically when this widget is mounted.

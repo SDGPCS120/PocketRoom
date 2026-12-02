@@ -17,7 +17,7 @@ Use this workflow whenever advancing the engine to a new phase or adding a major
 
 ## Step 2: Implementation Guidelines
 - **Dart Layer:** Modify `lib/ar/` only to support the current phase's domain contracts.
-- **Native Android Layer:** Place new spatial subsystems under `android/app/src/main/kotlin/com/example/cool_ar/ar/`.
+- **Native Android Layer:** Place new spatial subsystems under `android/src/main/kotlin/com/example/cool_ar/ar/`.
   - Decompose large classes into single-responsibility components (`AnchorManager`, `ObjectRegistry`, etc.).
   - Maintain thread boundaries between Main and GL threads.
 - **Do not introduce future phase concepts** (e.g. no networking in Phase 2).
@@ -25,7 +25,7 @@ Use this workflow whenever advancing the engine to a new phase or adding a major
 ## Step 3: Verification
 1. Run `flutter analyze` (must pass with 0 errors and 0 warnings).
 2. Run `flutter test` (all automated unit and channel mock tests must pass).
-3. Run `flutter build apk --debug` to verify native compilation and dependency packaging.
+3. From `example/`, run `flutter build apk --debug` to verify native compilation and dependency packaging.
 4. Review changes against the 5 Core Principles in [AGENTS.md](file:///c:/Users/User/AndroidStudioProjects/cool_ar/AGENTS.md).
 5. Verify against the Physical Device Runbook in [docs/TESTING.md](file:///c:/Users/User/AndroidStudioProjects/cool_ar/docs/TESTING.md) when testing on hardware.
 

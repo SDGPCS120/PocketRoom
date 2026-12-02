@@ -73,14 +73,14 @@
 The project is structured as a **reusable Flutter Plugin**:
 
 ```
-cool_ar/ (or ar_engine/)
+cool_ar/
 ├── lib/                        <-- Reusable Dart API exported to consumers
-│   ├── ar_engine.dart          <-- Public export contract (ARSession, ARView, models)
-│   └── src/...
+│   ├── cool_ar.dart            <-- Public export contract (ARSession, ARView, models)
+│   └── ar/...
 ├── android/                    <-- Self-contained native Android library
 │   ├── build.gradle.kts        <-- ARCore / Filament dependencies
 │   └── src/main/...            <-- ArPlatformView, ArManager, renderers
-├── ios/                        <-- Self-contained native iOS library (RealityKit)
+├── ios/                        <-- Reserved for the future iOS implementation
 └── example/                    <-- Standalone test harness application
     ├── lib/main.dart           <-- Demo screen used for physical device validation
     └── android/                <-- Runner app executing tests without host app
@@ -90,10 +90,10 @@ cool_ar/ (or ar_engine/)
 The existing e-commerce application adds this engine as a dependency:
 ```yaml
 dependencies:
-  ar_engine:
+  cool_ar:
     path: ../cool_ar # or git repo
 ```
-Flutter automatically merges the AndroidManifest permissions (camera, ARCore) and links native platform views without requiring manual copy-pasting of native Kotlin/Gradle files into the e-commerce project.
+Flutter registers `CoolArPlugin` and merges the Android library manifest into the host app. The plugin attaches lifecycle and camera permission handling to the current Activity and registers the existing view type and event channel. The shared channel names support one active `ARView` per Flutter engine. The example runner has no AR-specific native setup.
 
 ---
 

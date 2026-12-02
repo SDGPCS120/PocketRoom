@@ -3,9 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'ar/ar_session.dart';
-import 'ar/ar_view.dart';
-import 'ar/models.dart';
+import 'package:cool_ar/cool_ar.dart';
 
 void main() {
   runApp(const CoolARApp());
@@ -39,7 +37,12 @@ class ARDemoScreen extends StatefulWidget {
 }
 
 class _ARDemoScreenState extends State<ARDemoScreen> {
+  static const _trackingRecoveryDelay = Duration(milliseconds: 400);
   final _session = ARSession();
+  Timer? _trackingRecovery;
+
+  bool get _canPlaceCube =>
+      _sessionReady && _trackingState == ARTrackingState.tracking;
 
   bool _sessionReady = false;
   ARTrackingState _trackingState = ARTrackingState.paused;
@@ -56,20 +59,31 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
 
   void _onAREvent(AREvent event) {
     if (!mounted) return;
-    setState(() {
-      switch (event.type) {
-        case AREventType.sessionReady:
+    switch (event.type) {
+      case AREventType.sessionReady:
+        setState(() {
           _sessionReady = true;
           _lastError = null;
-        case AREventType.trackingStateChanged:
-          _trackingState = event.trackingState ?? _trackingState;
-        case AREventType.error:
-          _lastError = event.errorMessage;
-      }
-    });
+        });
+      case AREventType.trackingStateChanged:
+        final trackingState = event.trackingState;
+        if (trackingState == null) return;
+
+        _trackingRecovery?.cancel();
+        if (trackingState == ARTrackingState.tracking) {
+          _trackingRecovery = Timer(_trackingRecoveryDelay, () {
+            setState(() => _trackingState = ARTrackingState.tracking);
+          });
+        } else {
+          setState(() => _trackingState = trackingState);
+        }
+      case AREventType.error:
+        setState(() => _lastError = event.errorMessage);
+    }
   }
 
   Future<void> _placeCube() async {
+    if (!_canPlaceCube) return;
     try {
       await _session.placeObject(
         CubeConfig(
@@ -93,6 +107,7 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
 
   @override
   void dispose() {
+    _trackingRecovery?.cancel();
     _eventSub?.cancel();
     _session.dispose();
     super.dispose();
@@ -113,8 +128,10 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
     if (!_sessionReady) return 'Starting AR session…';
     return switch (_trackingState) {
       ARTrackingState.tracking => 'Tap on a surface to place a cube',
-      ARTrackingState.paused => 'Move your device to detect surfaces…',
-      ARTrackingState.stopped => 'Tracking lost',
+      ARTrackingState.paused =>
+        'Move slowly over a well-lit floor with visible detail…',
+      ARTrackingState.stopped =>
+        'Tracking stopped. Reopen the demo if it does not recover.',
     };
   }
 
@@ -130,6 +147,7 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       body: Stack(
         children: [
@@ -161,10 +179,7 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
                   Expanded(
                     child: Text(
                       _statusText,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                      ),
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
                     ),
                   ),
                 ],
@@ -193,20 +208,23 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
               ),
             ),
 
-          // Place cube button (bottom center)
-          if (_sessionReady && _trackingState == ARTrackingState.tracking)
-            Positioned(
-              bottom: MediaQuery.of(context).padding.bottom + 16,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: FloatingActionButton.extended(
-                  onPressed: _placeCube,
-                  icon: const Icon(Icons.add_box_rounded),
-                  label: const Text('Place Cube'),
-                ),
+          // Keep the action in place when ARCore briefly loses tracking.
+          Positioned(
+            bottom: MediaQuery.of(context).padding.bottom + 16,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: FloatingActionButton.extended(
+                onPressed: _canPlaceCube ? _placeCube : null,
+                backgroundColor: _canPlaceCube
+                    ? null
+                    : colors.surfaceContainerHighest,
+                foregroundColor: _canPlaceCube ? null : colors.onSurfaceVariant,
+                icon: const Icon(Icons.add_box_rounded),
+                label: const Text('Place Cube'),
               ),
             ),
+          ),
         ],
       ),
     );

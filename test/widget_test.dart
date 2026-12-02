@@ -1,9 +1,17 @@
 import 'dart:ui' show Color;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:cool_ar/ar/models.dart';
+import 'package:cool_ar/cool_ar.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('ARSession can dispose after the native view is detached', () async {
+    final session = ARSession();
+
+    await expectLater(session.dispose(), completes);
+  });
+
   group('Models & Serialization Tests', () {
     test('CubeConfig serialization to map', () {
       const config = CubeConfig(color: Color(0xFF4CAF50), size: 0.1);

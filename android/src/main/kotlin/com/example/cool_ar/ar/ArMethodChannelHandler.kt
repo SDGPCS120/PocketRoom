@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class ArMethodChannelHandler(
     messenger: BinaryMessenger,
     private val arManager: ArManager,
+    private val stopSession: () -> Unit,
 ) : MethodChannel.MethodCallHandler {
 
     private val channel = MethodChannel(messenger, "cool_ar/ar/session")
@@ -51,7 +52,7 @@ class ArMethodChannelHandler(
             }
 
             "dispose" -> {
-                arManager.destroy()
+                stopSession()
                 result.success(null)
             }
 

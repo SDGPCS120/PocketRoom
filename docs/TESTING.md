@@ -102,6 +102,24 @@ Before closing any phase milestone in [docs/ROADMAP.md](ROADMAP.md), the code mu
 
 ---
 
+### Galaxy M31 performance retest
+
+Use the release example for tracking and performance sign-off on the M31. Keep
+the same phone, floor, and lighting when comparing build modes.
+
+```bash
+cd example
+flutter build apk --release --target-platform android-arm64
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+The reinstall preserves app data, so use a fresh install for the camera
+permission check. In Logcat, look for `Cube placed at anchor` and watch for
+`VIO frequency low`, skipped frames, and tracking loss. Record the build
+mode and which device checks passed in [STATE.md](STATE.md).
+
+---
+
 ## 6. Pre-Commit Verification Gate
 
 Before committing any code or declaring a task complete:
@@ -112,6 +130,7 @@ flutter analyze
 # Must pass all automated tests:
 flutter test
 
-# Must compile the native Android bundle:
+# Must compile the example app with the native plugin:
+cd example
 flutter build apk --debug
 ```

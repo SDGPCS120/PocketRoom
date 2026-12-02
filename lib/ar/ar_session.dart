@@ -68,6 +68,10 @@ class ARSession {
     _eventSubscription = null;
     _isListening = false;
     await _eventController.close();
-    await _methodChannel.invokeMethod('dispose');
+    try {
+      await _methodChannel.invokeMethod<void>('dispose');
+    } on MissingPluginException {
+      // The native view may already have released the session and its handler.
+    }
   }
 }

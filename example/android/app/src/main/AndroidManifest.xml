@@ -1,21 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Camera is required for AR -->
-    <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- ARCore is optional — the app can still run without AR on unsupported devices -->
-    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
-
     <application
         android:label="cool_ar"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
-
-        <!-- Tells ARCore that this app uses AR, but it's optional.
-             "optional" means the app installs on non-AR devices too. -->
-        <meta-data
-            android:name="com.google.ar.core"
-            android:value="optional" />
 
         <activity
             android:name=".MainActivity"

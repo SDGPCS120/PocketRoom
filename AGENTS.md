@@ -90,5 +90,6 @@ flutter analyze
 flutter test
 
 # 3. Native Android compilation gate
+cd example
 flutter build apk --debug
 ```

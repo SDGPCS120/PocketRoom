@@ -119,6 +119,7 @@ When building software with AI coding agents (like Google Antigravity, Claude Co
      ```bash
      flutter analyze
      flutter test
+     cd example
      flutter build apk --debug
      ```
 3. **If You and Your Teammate are Working at the Same Time:**

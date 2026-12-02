@@ -83,7 +83,7 @@ The repository maintains an up-to-date, living documentation system:
 
 ## 5. Current Implementation Status
 
-- **Active Milestone:** Completed Phase 1 (Session Foundation) $\to$ Entering Phase 2 (Object Placement & Registry).
+- **Active milestone:** Phase 1.5 packages the Android prototype as the `cool_ar` Flutter plugin. See [STATE.md](docs/STATE.md) for current verification.
 - **Verified Capabilities:**
   - Full-screen hardware camera feed via OES texture.
   - Horizontal plane detection.
@@ -96,19 +96,36 @@ The repository maintains an up-to-date, living documentation system:
 ## 6. Getting Started & Running the Project
 
 ### Prerequisites
-- Flutter SDK (3.24+ recommended)
+- Flutter SDK 3.41 or later with Dart 3.11 or later
 - Android Studio / VS Code
 - Physical Android device with **Google Play Services for AR (ARCore)** installed (AR features cannot be tested on standard headless emulators).
-- Android SDK Min API: **24** (Android 7.0+)
+- Android SDK Platform **36** for compilation. The minimum device API is **24** (Android 7.0+).
 
 ### Running on a Connected Physical Device
 ```bash
 # 1. Check connected ARCore device
 flutter devices
 
-# 2. Run the application
+# 2. Run the example application
+cd example
 flutter run
 ```
+
+### Using the plugin in a host app
+
+Add the engine repository as a path or private Git dependency. For a host
+checked out alongside this repository, for example:
+
+```yaml
+dependencies:
+  cool_ar:
+    path: ../cool_ar
+```
+
+Import `package:cool_ar/cool_ar.dart` for `ARSession`, `ARView`, and their
+models. The example uses an ordinary `FlutterActivity`; Flutter registers the
+plugin and merges its Android manifest automatically. Mount one AR view per
+Flutter engine. Android is the registered AR platform for this milestone.
 
 ### Pre-Commit Verification Gate
 Before pushing changes or opening a pull request, run the 3-point verification gate:
@@ -120,5 +137,6 @@ flutter analyze
 flutter test
 
 # Native Android compilation check
+cd example
 flutter build apk --debug
 ```

@@ -28,7 +28,7 @@ Never let two agents modify the same file at the same time. Divide work across c
 
 | Model | Dev 1 Focus | Dev 2 Focus | Why It Works |
 |---|---|---|---|
-| **Layer Slicing (Recommended)** | **Native Android / ARCore** (`android/app/.../ar/`) | **Dart UI / State / Mocks** (`lib/ar/`, `test/`) | Zero merge conflicts; clean channel boundary between them. |
+| **Layer Slicing (Recommended)** | **Native Android / ARCore** (`android/src/main/.../ar/`) | **Dart UI / State / Mocks** (`lib/ar/`, `test/`) | Zero merge conflicts; clean channel boundary between them. |
 | **Feature Slicing** | **Object Placement / Anchors** (`feature/anchors`) | **Gesture Detection** (`feature/gestures`) | Agents work on separate branch worktrees and separate classes. |
 
 ### Rule 3: Contract-First Channel Updates
@@ -47,6 +47,7 @@ Neither developer may push code to GitHub that breaks the build or tests:
 ```bash
 flutter analyze           # Must report 0 errors, 0 warnings
 flutter test              # All unit & channel tests must pass
+cd example
 flutter build apk --debug # Native Android compilation must succeed
 ```
 

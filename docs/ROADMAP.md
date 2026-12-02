@@ -33,15 +33,16 @@
   - Basic camera background feed & prototype cube rendering
 - **Status:** Completed & Verified.
 
-### Phase 1.5: Plugin Package Restructuring (Pre-Phase 2)
+### Phase 1.5: Plugin Package Restructuring (Current Milestone)
 - **Goal:** Establish the reusable Flutter Plugin package boundary early rather than deferring to Phase 10.
 - **Deliverables:**
   - Convert project structure to standard Flutter Plugin format (`lib/`, `android/`, `ios/`).
   - Move standalone demo screen into `example/lib/main.dart` for isolated local testing.
   - Allows the existing e-commerce app to consume the engine via `path: ../cool_ar` at any stage without copying native code.
-- **Status:** In Progress.
+- **Status:** Plugin and Android example implemented. Analysis, tests, and APK builds passed.
+- **Completion checks:** The example app passes analysis, tests, and an Android debug build. A supported Android device confirms camera startup, plane detection, cube placement, and pause/resume.
 
-### Phase 2: Object Placement (Current Focus)
+### Phase 2: Object Placement
 - **Goal:** Native anchor management and procedural object placement.
 - **Deliverables:**
   - Native hit testing on plane polygon
@@ -49,7 +50,7 @@
   - One anchor per placed object for independent movement and persistence
   - Placed object registry (`ObjectRegistry`, `AnchorManager`)
   - Remove / clear placed objects via MethodChannel
-- **Status:** In Progress.
+- **Status:** Planned after Phase 1.5. The prototype already performs plane hit tests and places cubes. Stable IDs, the registry, and remove/clear operations are still pending.
 
 ### Phase 3: GLB Asset Pipeline
 - **Goal:** Replace procedural cubes with real 3D furniture models.

@@ -58,12 +58,14 @@ Build a lightweight, dedicated AR engine directly on top of native OS spatial fr
 
 ## 5. Functional Requirements by Milestone
 
-### Phase 1: Platform Channel Bridge (Completed)
+See [ROADMAP.md](ROADMAP.md) for milestone status and [STATE.md](STATE.md) for verified capabilities.
+
+### Phase 1: Platform Channel Bridge
 - Native `PlatformView` hosting hardware camera feed on Android.
 - Two-way communication via `MethodChannel` (commands) and `EventChannel` (state updates).
 - Surface detection events and basic spatial coordinate anchoring.
 
-### Phase 2: Procedural Object Registry (In Progress)
+### Phase 2: Procedural Object Registry
 - Native hit testing on detected plane polygons.
 - Independent native anchor allocation with unique UUIDs.
 - Multi-object placement, selection, and deletion.

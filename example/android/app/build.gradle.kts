@@ -39,9 +39,3 @@ android {
 flutter {
     source = "../.."
 }
-
-dependencies {
-    // ARCore — raw SDK, no wrapper library.
-    // We use the core API directly for maximum control and no Compose dependency.
-    implementation("com.google.ar:core:1.46.0")
-}
