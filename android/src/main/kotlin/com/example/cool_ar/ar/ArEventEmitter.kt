@@ -45,6 +45,24 @@ class ArEventEmitter : EventChannel.StreamHandler {
         ))
     }
 
+    fun emitSelectionChanged(id: String?) {
+        val data = if (id == null) emptyMap() else mapOf("id" to id)
+        emit(mapOf("type" to "selectionChanged", "data" to data))
+    }
+
+    internal fun emitTransform(placed: PlacedObject) {
+        val pose = placed.anchor.pose
+        emit(mapOf(
+            "type" to "objectTransformed",
+            "data" to mapOf(
+                "id" to placed.id,
+                "position" to mapOf("x" to pose.tx().toDouble(), "y" to pose.ty().toDouble(), "z" to pose.tz().toDouble()),
+                "yawRadians" to placed.yaw.toDouble(),
+                "scale" to placed.scale.toDouble(),
+            ),
+        ))
+    }
+
     fun emitObjectRemoved(id: String) {
         emit(mapOf("type" to "objectRemoved", "data" to mapOf("id" to id)))
     }

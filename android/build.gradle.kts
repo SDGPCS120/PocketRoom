@@ -38,4 +38,6 @@ android {
 
 dependencies {
     implementation("com.google.ar:core:1.46.0")
+    implementation("com.google.android.filament:filament-android:1.56.0")
+    implementation("com.google.android.filament:gltfio-android:1.56.0")
 }

@@ -109,8 +109,8 @@ the same phone, floor, and lighting when comparing build modes.
 
 ```bash
 cd example
-flutter build apk --release --target-platform android-arm64
-adb install -r build/app/outputs/flutter-apk/app-release.apk
+flutter build apk --release --target-platform android-arm64 --split-per-abi
+adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ```
 
 The reinstall preserves app data, so use a fresh install for the camera
@@ -129,6 +129,47 @@ two. Tap **Clear All** and confirm the remaining cubes disappear. Place one
 more cube to verify that clearing leaves the session usable.
 
 In Logcat, check for the `ArManager` placement, removal, and clear messages.
+
+---
+
+### Phase 3 model retest
+
+Open the release example, tap **Place Chair**, and wait for the 50 cm width
+confirmation. Tap a tracked floor. Verify that the camera stays visible and
+the chair sits on the floor. Prepare and place another chair with the same
+asset, then use **Remove Last** and **Clear All**. Check that a mixed chair
+and cube scene can be cleared and used again.
+
+For network verification, prepare a trusted self-contained HTTPS GLB through
+the Dart API, then reopen the session and prepare the same URL again with the
+device offline. Confirm the returned dimensions and a successful placement.
+
+---
+
+### Phase 3.5 asset intake checks
+
+```sh
+npm --prefix tools/asset-validation ci --ignore-scripts
+npm --prefix tools/asset-validation test
+npm --prefix tools/asset-validation run check:bundled
+```
+
+Use the [intake guide](ASSET_VALIDATION.md) to check individual catalog assets
+and attach the machine-readable report before publication.
+
+---
+
+### Phase 4 interaction retest
+
+Use the ARM64 release example on a supported phone. On the Galaxy M31, also compare camera responsiveness before placing the chair, while manipulating it, and after clearing the scene.
+
+1. Place a chair and a cube at different floor positions. Tap each object and verify that the outline follows the selection as you walk around it. Tap empty floor to deselect, then select the chair again.
+2. Start a one-finger drag on the chair. Move it to another floor position, release, and walk around it. Verify that it stays grounded and anchored at the new position and the object count stays the same.
+3. Pinch to resize and twist to rotate. Verify yaw turns around the vertical axis and scale stops at half and twice the original size.
+4. Tap **Duplicate**, then tap a different tracked spot. Verify that a new object appears with the same rotation and scale and becomes selected. Tap **Delete Selected** and confirm that the original remains.
+5. Interrupt a drag by covering the camera until tracking pauses. Release, uncover, and verify on recovery that the unfinished drag was discarded. Confirm selection and gestures still work.
+
+In Logcat, `ArManager` reports placements, completed transforms, and removals. A completed drag should show `moved=true`. Record the outcome in [STATE.md](STATE.md).
 
 ---
 

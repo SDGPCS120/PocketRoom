@@ -52,6 +52,8 @@ void main() {
       messenger.setMockMethodCallHandler(commands, (call) async {
         calls.add(call);
         return switch (call.method) {
+          'prepareModel' => {'width': .5, 'height': .95, 'depth': .51},
+          'duplicateSelected' => true,
           'removeObject' => true,
           'clearObjects' => 1,
           _ => null,
@@ -64,10 +66,17 @@ void main() {
       await emit(tester, 'trackingStateChanged', {'state': 'tracking'});
       await tester.pump(const Duration(milliseconds: 400));
 
+      await tester.tap(find.text('Place Chair'));
+      await tester.pump();
+      expect(calls.single.method, 'prepareModel');
+      expect(calls.single.arguments, {'targetWidthMeters': .5});
+      expect(find.textContaining('Chair ready (50 cm wide)'), findsOneWidget);
+      expect(find.textContaining('Objects:'), findsNothing);
+
       await tester.tap(find.text('Place Cube'));
       await tester.pump();
-      expect(calls.single.method, 'placeObject');
-      expect(find.textContaining('Cubes:'), findsNothing);
+      expect(calls.last.method, 'placeObject');
+      expect(find.textContaining('Objects:'), findsNothing);
 
       for (final id in ['first', 'second']) {
         await emit(tester, 'objectPlaced', {
@@ -75,21 +84,31 @@ void main() {
           'position': {'x': 0.0, 'y': 0.0, 'z': -1.0},
         });
       }
-      expect(find.text('Cubes: 2'), findsOneWidget);
+      expect(find.text('Objects: 2'), findsOneWidget);
 
-      await tester.tap(find.text('Remove Last'));
+      await emit(tester, 'selectionChanged', {'id': 'first'});
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Duplicate'));
+      await tester.pump();
+      expect(calls.last.method, 'duplicateSelected');
+      expect(find.text('Copy ready. Tap the floor.'), findsOneWidget);
+      expect(find.text('Objects: 2'), findsOneWidget);
+
+      await tester.tap(find.text('Delete Selected'));
       await tester.pump();
       expect(calls.last.method, 'removeObject');
-      expect(calls.last.arguments, {'id': 'second'});
-      expect(find.text('Cubes: 2'), findsOneWidget);
-      await emit(tester, 'objectRemoved', {'id': 'second'});
-      expect(find.text('Cubes: 1'), findsOneWidget);
+      expect(calls.last.arguments, {'id': 'first'});
+      expect(find.text('Objects: 2'), findsOneWidget);
+      await emit(tester, 'selectionChanged');
+      await emit(tester, 'objectRemoved', {'id': 'first'});
+      expect(find.text('Objects: 1'), findsOneWidget);
+      expect(find.text('Copy ready. Tap the floor.'), findsNothing);
 
       await tester.tap(find.text('Clear All'));
       await tester.pump();
       expect(calls.last.method, 'clearObjects');
       await emit(tester, 'objectsCleared');
-      expect(find.textContaining('Cubes:'), findsNothing);
+      expect(find.textContaining('Objects:'), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

@@ -59,6 +59,51 @@ class ARSession {
     await _methodChannel.invokeMethod('placeObject', config.toMap());
   }
 
+  /// Decode a self-contained HTTPS GLB and arm it for the next floor tap.
+  /// Omitting [source] prepares the bundled sample chair.
+  Future<ARModelBounds> prepareModel({
+    Uri? source,
+    required double targetWidthMeters,
+  }) async {
+    if (source != null && (source.scheme != 'https' || source.host.isEmpty)) {
+      throw ArgumentError.value(source, 'source', 'Expected an HTTPS URL');
+    }
+    if (!targetWidthMeters.isFinite ||
+        targetWidthMeters < 0.01 ||
+        targetWidthMeters > 20) {
+      throw ArgumentError.value(
+        targetWidthMeters,
+        'targetWidthMeters',
+        'Expected 0.01 to 20 meters',
+      );
+    }
+    final data = await _methodChannel
+        .invokeMapMethod<String, num>('prepareModel', {
+          if (source != null) 'url': source.toString(),
+          'targetWidthMeters': targetWidthMeters,
+        });
+    final width = data?['width']?.toDouble();
+    final height = data?['height']?.toDouble();
+    final depth = data?['depth']?.toDouble();
+    if (width == null ||
+        height == null ||
+        depth == null ||
+        !width.isFinite ||
+        !height.isFinite ||
+        !depth.isFinite ||
+        width <= 0 ||
+        height <= 0 ||
+        depth <= 0) {
+      throw StateError('The engine returned invalid model dimensions.');
+    }
+    return (width: width, height: height, depth: depth);
+  }
+
+  /// Arm a copy of the selected object for the next valid floor tap.
+  /// Returns false when the native scene has no selection.
+  Future<bool> duplicateSelected() async =>
+      await _methodChannel.invokeMethod<bool>('duplicateSelected') ?? false;
+
   /// Remove an object by its session-scoped ID. Returns false if absent.
   Future<bool> removeObject(String id) async =>
       await _methodChannel.invokeMethod<bool>('removeObject', {'id': id}) ??

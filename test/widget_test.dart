@@ -36,6 +36,26 @@ void main() {
       expect(event.errorMessage, isNull);
     });
 
+    test('transform events expose grounded position, yaw, and scale', () {
+      final event = AREvent.fromMap({
+        'type': 'objectTransformed',
+        'data': {
+          'id': 'chair',
+          'position': {'x': 1, 'y': 0, 'z': -2.0},
+          'yawRadians': 1.5,
+          'scale': 0.75,
+        },
+      });
+
+      expect(event.objectTransform, (
+        id: 'chair',
+        position: (x: 1.0, y: 0.0, z: -2.0),
+        yawRadians: 1.5,
+        scale: 0.75,
+      ));
+      expect(event.placedObject, isNull);
+    });
+
     test('AREvent error parsing', () {
       final event = AREvent.fromMap({
         'type': 'error',

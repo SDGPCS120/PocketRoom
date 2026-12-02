@@ -1,9 +1,11 @@
 package com.example.cool_ar.ar
 
 import android.app.Activity
+import android.graphics.RectF
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
+import android.view.Surface
 import com.google.ar.core.*
 import com.google.ar.core.exceptions.*
 import javax.microedition.khronos.egl.EGLConfig
@@ -21,9 +23,12 @@ import javax.microedition.khronos.opengles.GL10
  * - Detect planes and report tracking state
  * - Handle tap → hit-test → anchor → draw cube
  */
-class ArManager(
+class ArManager internal constructor(
     private val activity: Activity,
     private val eventEmitter: ArEventEmitter,
+    private val gestures: GestureManager,
+    private val touchSlop: Float,
+    private val showSelection: (RectF?) -> Unit,
 ) : GLSurfaceView.Renderer {
 
     companion object {
@@ -40,18 +45,24 @@ class ArManager(
 
     // Camera background renderer
     private var backgroundRenderer: BackgroundRenderer? = null
+    private var cameraTextureBound = false
 
     private val anchors = AnchorManager()
     private val objects = ObjectRegistry(anchors)
+    private val selection = SelectionManager(eventEmitter)
+    private val picking = SceneProjection()
+    private var duplicateId: String? = null
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
+    private val cameraMatrix = FloatArray(16)
+    private var furnitureRenderer: FurnitureRenderer? = null
+    private var furnitureSurface: Surface? = null
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
 
     // Pending cube config from Flutter (set by placeObject, consumed on next frame)
     private var pendingCubeConfig: CubeConfig? = null
-
-    // Queued tap for hit-test (set by touch handler)
-    private var queuedTap: Tap? = null
 
     // Track previous tracking state to avoid spamming events
     private var lastTrackingState: TrackingState? = null
@@ -59,24 +70,57 @@ class ArManager(
     // Simple cube renderer
     private var cubeRenderer: CubeRenderer? = null
 
-    fun onTap(x: Float, y: Float) {
-        queuedTap = Tap(x, y)
-    }
-
     /**
      * Called by Flutter via MethodChannel to place a cube at the next tap hit-test.
      */
     fun placeObject(color: FloatArray, size: Float) {
+        furnitureRenderer?.disarm()
+        duplicateId = null
         pendingCubeConfig = CubeConfig(color, size)
     }
 
     // ─── GLSurfaceView.Renderer ───────────────────────────────────────────
+
+    fun setFurnitureSurface(surface: Surface?, width: Int, height: Int) {
+        furnitureSurface = surface
+        surfaceWidth = width
+        surfaceHeight = height
+        furnitureRenderer?.setSurface(surface, width, height)
+    }
+
+    fun resizeFurnitureSurface(width: Int, height: Int) {
+        surfaceWidth = width
+        surfaceHeight = height
+        furnitureRenderer?.resize(width, height)
+    }
+
+    internal fun prepareModel(
+        source: String?, bytes: ByteArray, width: Float,
+        done: (Result<FurnitureRenderer.Bounds>) -> Unit,
+    ) {
+        try {
+            val surface = furnitureSurface?.takeIf { it.isValid }
+                ?: error("The model display is not ready yet.")
+            val renderer = furnitureRenderer ?: FurnitureRenderer.create().also {
+                furnitureRenderer = it
+                it.setSurface(surface, surfaceWidth, surfaceHeight)
+            }
+            pendingCubeConfig = null
+            duplicateId = null
+            renderer.prepare(source, bytes, width, done)
+        } catch (error: Exception) {
+            done(Result.failure(error))
+        } catch (error: LinkageError) {
+            done(Result.failure(error))
+        }
+    }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0.1f, 0.1f, 0.1f, 1.0f)
 
         try {
             backgroundRenderer = BackgroundRenderer()
+            cameraTextureBound = false
             cubeRenderer = CubeRenderer()
 
             if (session == null) {
@@ -113,6 +157,8 @@ class ArManager(
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         displayRotationHelper?.onSurfaceChanged(width, height)
         GLES20.glViewport(0, 0, width, height)
+        picking.width = width
+        picking.height = height
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -124,12 +170,16 @@ class ArManager(
         displayRotationHelper?.updateSessionIfNeeded(currentSession)
 
         try {
-            currentSession.setCameraTextureName(backgroundRenderer!!.textureId)
+            val background = backgroundRenderer ?: return
+            if (!cameraTextureBound) {
+                currentSession.setCameraTextureName(background.textureId)
+                cameraTextureBound = true
+            }
             val frame = currentSession.update()
             val camera = frame.camera
 
             // Draw camera background
-            backgroundRenderer?.draw(frame)
+            background.draw(frame)
 
             // Report tracking state changes
             val currentTrackingState = camera.trackingState
@@ -143,23 +193,42 @@ class ArManager(
                 eventEmitter.emitTrackingStateChanged(stateStr)
             }
 
-            // Only process taps when tracking
-            if (camera.trackingState != TrackingState.TRACKING) return
-
-            // Handle tap → hit-test → place cube
-            handleTap(frame)
-
-            // Get view and projection matrices
-            camera.getViewMatrix(viewMatrix, 0)
+            val modelRenderer = furnitureRenderer
+            modelRenderer?.advanceLoading()
+            val tracking = currentTrackingState == TrackingState.TRACKING
             camera.getProjectionMatrix(projectionMatrix, 0, 0.1f, 100.0f)
-
-            // Draw all placed cubes
+            if (tracking) {
+                camera.getViewMatrix(viewMatrix, 0)
+                picking.update(viewMatrix, projectionMatrix)
+                gestures.process(
+                    picking, objects, selection, placementArmed(), touchSlop,
+                    tap = { x, y -> handleTap(frame, x, y) },
+                    commit = { placed -> commitTransform(currentSession, placed) },
+                )
+                val selected = selection.id?.let { objects[it] }
+                showSelection(selected?.let(picking::outline))
+            } else {
+                gestures.reset()
+                showSelection(null)
+            }
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
-            for (cube in objects.placedCubes) {
-                if (cube.anchor.trackingState == TrackingState.TRACKING) {
-                    cube.anchor.pose.toMatrix(modelMatrix, 0)
-                    cubeRenderer?.draw(modelMatrix, viewMatrix, projectionMatrix, cube.color, cube.size)
+            var hasVisibleModels = false
+            for (placed in objects.placedObjects) {
+                val visible = tracking && placed.anchor.trackingState == TrackingState.TRACKING
+                if (visible) placed.writeMatrix(modelMatrix)
+                when (val content = placed.content) {
+                    is PlacedContent.Cube -> if (visible) {
+                        cubeRenderer?.draw(modelMatrix, viewMatrix, projectionMatrix, content.color, content.size)
+                    }
+                    is PlacedContent.Furniture -> {
+                        modelRenderer?.update(content.instance, modelMatrix, visible)
+                        hasVisibleModels = hasVisibleModels || visible
+                    }
                 }
+            }
+            if (modelRenderer != null) {
+                camera.displayOrientedPose.toMatrix(cameraMatrix, 0)
+                modelRenderer.draw(frame.timestamp, cameraMatrix, projectionMatrix, hasVisibleModels)
             }
 
         } catch (e: CameraNotAvailableException) {
@@ -170,40 +239,115 @@ class ArManager(
         }
     }
 
-    private fun handleTap(frame: Frame) {
-        val tap = queuedTap ?: return
-        queuedTap = null
+    private fun placementArmed() =
+        pendingCubeConfig != null || duplicateId != null || furnitureRenderer?.hasArmedModel() == true
 
-        val anchor = anchors.createAtTap(frame, tap.x, tap.y) ?: return
-        val config = pendingCubeConfig ?: CubeConfig(
-            floatArrayOf(0.3f, 0.7f, 0.3f, 1.0f),
-            0.1f,
-        )
+    private fun handleTap(frame: Frame, x: Float, y: Float) {
+        if (!placementArmed()) {
+            val picked = picking.pick(x, y, objects.placedObjects)
+            if (picked != null || selection.id != null) {
+                selection.select(picked?.id)
+                return
+            }
+        }
+        val anchor = anchors.createAtTap(frame, x, y) ?: return
+        val original = duplicateId?.let { objects[it] }
+        val modelRenderer = furnitureRenderer
+        val content = try {
+            when {
+                original != null -> when (val previous = original.content) {
+                    is PlacedContent.Cube -> previous
+                    is PlacedContent.Furniture -> PlacedContent.Furniture(
+                        checkNotNull(modelRenderer).duplicate(previous.instance),
+                    )
+                }
+                modelRenderer != null && modelRenderer.hasArmedModel() ->
+                    PlacedContent.Furniture(modelRenderer.placeArmed())
+                else -> {
+                    val config = pendingCubeConfig ?: CubeConfig(
+                        floatArrayOf(0.3f, 0.7f, 0.3f, 1.0f), 0.1f,
+                    )
+                    PlacedContent.Cube(config.color, config.size)
+                }
+            }
+        } catch (error: Exception) {
+            anchors.release(anchor)
+            modelRenderer?.disarm()
+            duplicateId = null
+            eventEmitter.emitError("Could not place the object: ${error.message}")
+            return
+        }
+        duplicateId = null
         pendingCubeConfig = null
-        val cube = objects.add(anchor, config.color, config.size)
+        val placed = objects.add(anchor, content)
         val position = anchor.pose
-        eventEmitter.emitObjectPlaced(cube.id, position.tx(), position.ty(), position.tz())
-        Log.i(TAG, "Cube placed at anchor. Total cubes: ${objects.placedCubes.size}")
+        eventEmitter.emitObjectPlaced(placed.id, position.tx(), position.ty(), position.tz())
+        if (original != null) {
+            placed.yaw = original.yaw
+            placed.scale = original.scale
+            eventEmitter.emitTransform(placed)
+        }
+        selection.select(placed.id)
+        Log.i(TAG, "Placed ${if (content is PlacedContent.Furniture) "model" else "cube"}. Total objects: ${objects.placedObjects.size}")
+    }
+
+    private fun commitTransform(currentSession: Session, placed: PlacedObject) {
+        val position = placed.preview
+        placed.preview = null
+        var moved = false
+        if (position != null) {
+            val previous = placed.anchor
+            try {
+                val pose = Pose(position, previous.pose.rotationQuaternion)
+                placed.anchor = currentSession.createAnchor(pose)
+                anchors.release(previous)
+                moved = true
+            } catch (error: Exception) {
+                eventEmitter.emitError("Could not move the object: ${error.message}")
+            }
+        }
+        eventEmitter.emitTransform(placed)
+        Log.i(TAG, "Transformed object ${placed.id}: yaw=${placed.yaw}, scale=${placed.scale}, moved=$moved")
+    }
+
+    fun duplicateSelected(): Boolean {
+        val id = selection.id ?: return false
+        if (objects[id] == null) return false
+        pendingCubeConfig = null
+        furnitureRenderer?.disarm()
+        duplicateId = id
+        return true
+    }
+
+    private fun releaseModel(placed: PlacedObject) {
+        val content = placed.content
+        if (content is PlacedContent.Furniture) furnitureRenderer?.release(content.instance)
     }
 
     fun removeObject(id: String): Boolean {
-        val removed = objects.remove(id)
-        if (removed) {
-            eventEmitter.emitObjectRemoved(id)
-            Log.i(TAG, "Cube removed. Total cubes: ${objects.placedCubes.size}")
-        }
-        return removed
+        val removed = objects.remove(id) ?: return false
+        releaseModel(removed)
+        if (selection.id == id) selection.select(null)
+        if (duplicateId == id) duplicateId = null
+        eventEmitter.emitObjectRemoved(id)
+        Log.i(TAG, "Removed object. Total objects: ${objects.placedObjects.size}")
+        return true
     }
 
     fun clearObjects(): Int {
-        queuedTap = null
+        gestures.reset()
+        selection.select(null)
+        showSelection(null)
+        duplicateId = null
         pendingCubeConfig = null
-        val count = objects.clear()
-        if (count > 0) {
+        furnitureRenderer?.disarm()
+        val removed = objects.clear()
+        for (placed in removed) releaseModel(placed)
+        if (removed.isNotEmpty()) {
             eventEmitter.emitObjectsCleared()
-            Log.i(TAG, "Cleared $count cubes")
+            Log.i(TAG, "Cleared ${removed.size} objects")
         }
-        return count
+        return removed.size
     }
 
     fun resume() {
@@ -226,15 +370,19 @@ class ArManager(
     }
 
     fun pause() {
-        queuedTap = null
+        gestures.reset()
+        showSelection(null)
         if (!sessionResumed) return
         sessionResumed = false
+        cameraTextureBound = false
         displayRotationHelper?.onPause()
         session?.pause()
     }
 
     fun destroy() {
         clearObjects()
+        furnitureRenderer?.destroy()
+        furnitureRenderer = null
         pause()
         session?.close()
         session = null
@@ -244,5 +392,4 @@ class ArManager(
     }
 
     private data class CubeConfig(val color: FloatArray, val size: Float)
-    private data class Tap(val x: Float, val y: Float)
 }

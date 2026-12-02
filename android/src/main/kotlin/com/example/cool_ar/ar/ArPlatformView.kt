@@ -2,9 +2,13 @@ package com.example.cool_ar.ar
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.graphics.SurfaceTexture
 import android.opengl.GLSurfaceView
-import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.FrameLayout
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.platform.PlatformView
 import java.util.concurrent.CountDownLatch
@@ -26,6 +30,7 @@ class ArPlatformView(
     private val onDisposed: (ArPlatformView) -> Unit,
 ) : PlatformView {
 
+    private val root = FrameLayout(activity)
     private val glSurfaceView: GLSurfaceView
     private val arManager: ArManager
     private val methodChannelHandler: ArMethodChannelHandler
@@ -36,7 +41,12 @@ class ArPlatformView(
     private var releaseStarted: CountDownLatch? = null
 
     init {
-        arManager = ArManager(activity, eventEmitter)
+        val gestures = GestureManager()
+        val outline = SelectionOutline(activity)
+        arManager = ArManager(
+            activity, eventEmitter, gestures,
+            ViewConfiguration.get(activity).scaledTouchSlop.toFloat(), outline::show,
+        )
 
         // Set up MethodChannel handler — it delegates calls to arManager
 
@@ -64,20 +74,66 @@ class ArPlatformView(
         glSurfaceView.setRenderer(arManager)
         glSurfaceView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         methodChannelHandler = ArMethodChannelHandler(
-            messenger, arManager, ::queueCommand, ::stopSession,
+            messenger, arManager, AssetRepository(activity.applicationContext)::load,
+            ::queueCommand, ::stopSession,
         )
 
         // Forward touch events to ArManager for hit-testing
         @SuppressLint("ClickableViewAccessibility")
         glSurfaceView.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_UP && shouldResume) {
-                val x = event.x
-                val y = event.y
-                queueCommand { arManager.onTap(x, y) }
-            }
+            if (shouldResume && !sessionStopped) gestures.capture(event)
             true
         }
+        root.addView(glSurfaceView, FrameLayout.LayoutParams(-1, -1))
+        root.addView(createModelOverlay(), FrameLayout.LayoutParams(-1, -1))
+        root.addView(outline, FrameLayout.LayoutParams(-1, -1))
     }
+
+    private fun createModelOverlay(): TextureView = TextureView(activity).apply {
+        isOpaque = false
+        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            private var output: Surface? = null
+
+            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                val bufferWidth = modelBufferSize(width)
+                val bufferHeight = modelBufferSize(height)
+                texture.setDefaultBufferSize(bufferWidth, bufferHeight)
+                val surface = Surface(texture)
+                if (queueCommand { arManager.setFurnitureSurface(surface, bufferWidth, bufferHeight) }) {
+                    output = surface
+                } else {
+                    surface.release()
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+                val bufferWidth = modelBufferSize(width)
+                val bufferHeight = modelBufferSize(height)
+                texture.setDefaultBufferSize(bufferWidth, bufferHeight)
+                queueCommand { arManager.resizeFurnitureSurface(bufferWidth, bufferHeight) }
+            }
+
+            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+
+            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                val surface = output ?: return true
+                output = null
+                if (queueCommand {
+                    try {
+                        arManager.setFurnitureSurface(null, 0, 0)
+                    } finally {
+                        surface.release()
+                        texture.release()
+                    }
+                }) return false
+                surface.release()
+                return true
+            }
+        }
+    }
+
+    // TextureView scales this buffer to the camera view; both keep the same aspect ratio.
+    private fun modelBufferSize(size: Int) = (size / 2).coerceAtLeast(1)
 
     private fun queueCommand(command: () -> Unit): Boolean {
         if (sessionStopped || renderThreadDetached) return false
@@ -85,7 +141,7 @@ class ArPlatformView(
         return true
     }
 
-    override fun getView(): View = glSurfaceView
+    override fun getView(): View = root
 
     override fun dispose() {
         if (disposed) return

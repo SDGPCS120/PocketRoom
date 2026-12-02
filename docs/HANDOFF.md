@@ -18,6 +18,26 @@
 
 ## Latest Session Handoff Notes
 
+### Phase 4 implementation (2026-12-02)
+
+- Android owns picking, the bounding outline, and all gesture previews. A completed drag replaces the anchor and preserves the object's ID. Pinch and twist apply on the same gesture. See the [interaction contract](ARCHITECTURE.md#phase-4-interaction-contract).
+- **Duplicate** prepares a copy with the selected object's yaw and scale. A valid floor tap places it with its own ID and anchor. **Delete Selected** removes the object identified by the native selection event.
+- Flutter analysis and seven tests passed. Both Android APKs built, and the signed ARM64 release was tested on the Galaxy M31. Logcat confirmed cube drag, rotation, and pinch scaling.
+- Run the [Phase 4 device checks](TESTING.md#phase-4-interaction-retest) for gesture, visual, and tracking-loss sign-off.
+
+### Phase 3.5 implementation (2026-12-02)
+
+- Added the catalog GLB intake tool and a GitHub Actions check for bundled assets. The report describes the policy version, exact asset digest, measured budgets, and validation findings.
+- The six validator tests and bundled chair check passed locally.
+- The host backend should call the shared validator before publishing a catalog GLB. See the [intake guide](ASSET_VALIDATION.md) for the command, limits, and integration contract.
+
+### Phase 3 implementation (2026-12-02)
+
+- Added `prepareModel`, a bounded GLB cache, Filament model rendering, and a bundled chair prepared at 0.5 m wide. See the [Phase 3 model contract](ARCHITECTURE.md#phase-3-model-contract).
+- Flutter analysis and six tests passed. Built the debug and ARM64 release examples, verified the release signature, and installed it on the Galaxy M31.
+- The chair appeared and was cleared on the M31. The tester reported lag once it was placed.
+- The model overlay now uses one quarter of the pixels and submits at roughly 30 FPS during steady drawing. Retest the M31 by comparing movement before placement, with one chair present, and after clearing. The HTTPS download and cache checks remain open.
+
 ### Phase 2 implementation (2026-12-02)
 
 - Android owns cube UUIDs and anchors. See the [channel contract](ARCHITECTURE.md#phase-2-channel-contract) for the placement, removal, and clear events. The example shows confirmed placements and exposes Remove Last and Clear All.

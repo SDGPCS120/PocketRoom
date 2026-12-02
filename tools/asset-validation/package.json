@@ -1,0 +1,16 @@
+{
+  "name": "@pocketroom/asset-validation",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "exports": "./policy.mjs",
+  "scripts": {
+    "validate": "node validate.mjs",
+    "check:bundled": "node validate.mjs --bundled",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

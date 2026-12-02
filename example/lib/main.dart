@@ -38,6 +38,7 @@ class ARDemoScreen extends StatefulWidget {
 
 class _ARDemoScreenState extends State<ARDemoScreen> {
   static const _trackingRecoveryDelay = Duration(milliseconds: 400);
+  static const _copyPrompt = 'Copy ready. Tap the floor.';
   final _session = ARSession();
   Timer? _trackingRecovery;
 
@@ -48,7 +49,10 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
   ARTrackingState _trackingState = ARTrackingState.paused;
   String? _lastError;
   final _placedObjects = <String, ARPlacedObject>{};
+  String? _selectedId;
   bool _sceneCommandPending = false;
+  bool _modelLoading = false;
+  String? _modelPrompt;
 
   StreamSubscription<AREvent>? _eventSub;
 
@@ -81,18 +85,46 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
       case AREventType.objectPlaced:
         final object = event.placedObject;
         if (object == null) return;
-        setState(() => _placedObjects[object.id] = object);
+        setState(() {
+          _placedObjects[object.id] = object;
+          _modelPrompt = null;
+        });
       case AREventType.objectRemoved:
-        setState(() => _placedObjects.remove(event.objectId));
+        setState(() {
+          _placedObjects.remove(event.objectId);
+          if (event.objectId == _selectedId) _selectedId = null;
+        });
+      case AREventType.selectionChanged:
+        setState(() {
+          _selectedId = event.objectId;
+          if (_selectedId == null && _modelPrompt == _copyPrompt) {
+            _modelPrompt = null;
+          }
+        });
+      case AREventType.objectTransformed:
+        final transform = event.objectTransform;
+        if (transform != null && _placedObjects.containsKey(transform.id)) {
+          setState(() {
+            _placedObjects[transform.id] = (
+              id: transform.id,
+              position: transform.position,
+            );
+          });
+        }
       case AREventType.objectsCleared:
-        setState(_placedObjects.clear);
+        setState(() {
+          _placedObjects.clear();
+          _selectedId = null;
+          _modelPrompt = null;
+        });
       case AREventType.error:
         setState(() => _lastError = event.errorMessage);
     }
   }
 
   Future<void> _placeCube() async {
-    if (!_canPlaceCube) return;
+    if (!_canPlaceCube || _modelLoading) return;
+    setState(() => _modelPrompt = 'Cube ready. Tap the floor.');
     try {
       await _session.placeObject(
         CubeConfig(
@@ -106,6 +138,27 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
           _lastError = e.message;
         });
       }
+    }
+  }
+
+  Future<void> _prepareChair() async {
+    if (!_canPlaceCube || _modelLoading) return;
+    setState(() {
+      _modelLoading = true;
+      _modelPrompt = null;
+      _lastError = null;
+    });
+    try {
+      final bounds = await _session.prepareModel(targetWidthMeters: 0.5);
+      if (!mounted) return;
+      setState(() {
+        _modelPrompt =
+            'Chair ready (${(bounds.width * 100).round()} cm wide). Tap the floor.';
+      });
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _lastError = error.message);
+    } finally {
+      if (mounted) setState(() => _modelLoading = false);
     }
   }
 
@@ -143,7 +196,13 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
     if (_lastError != null) return 'Error: $_lastError';
     if (!_sessionReady) return 'Starting AR session…';
     return switch (_trackingState) {
-      ARTrackingState.tracking => 'Tap on a surface to place a cube',
+      ARTrackingState.tracking =>
+        _modelLoading
+            ? 'Loading chair...'
+            : _modelPrompt ??
+                  (_selectedId == null
+                      ? 'Tap a surface to place, or tap an object to select it'
+                      : 'Drag to move. Pinch or twist with two fingers.'),
       ARTrackingState.paused =>
         'Move slowly over a well-lit floor with visible detail…',
       ARTrackingState.stopped =>
@@ -217,17 +276,39 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
                     child: Wrap(
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text('Cubes: ${_placedObjects.length}'),
+                        Text('Objects: ${_placedObjects.length}'),
                         TextButton(
                           onPressed: _sceneCommandPending
                               ? null
                               : () => _updateScene(() async {
                                   await _session.removeObject(
-                                    _placedObjects.keys.last,
+                                    _selectedId ?? _placedObjects.keys.last,
                                   );
                                 }),
-                          child: const Text('Remove Last'),
+                          child: Text(
+                            _selectedId == null
+                                ? 'Remove Last'
+                                : 'Delete Selected',
+                          ),
                         ),
+                        if (_selectedId != null)
+                          TextButton(
+                            onPressed:
+                                _sceneCommandPending ||
+                                    !_canPlaceCube ||
+                                    _modelLoading
+                                ? null
+                                : () => _updateScene(() async {
+                                    final armed = await _session
+                                        .duplicateSelected();
+                                    if (mounted && armed) {
+                                      setState(
+                                        () => _modelPrompt = _copyPrompt,
+                                      );
+                                    }
+                                  }),
+                            child: const Text('Duplicate'),
+                          ),
                         TextButton(
                           onPressed: _sceneCommandPending
                               ? null
@@ -249,14 +330,31 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
             left: 0,
             right: 0,
             child: Center(
-              child: FloatingActionButton.extended(
-                onPressed: _canPlaceCube ? _placeCube : null,
-                backgroundColor: _canPlaceCube
-                    ? null
-                    : colors.surfaceContainerHighest,
-                foregroundColor: _canPlaceCube ? null : colors.onSurfaceVariant,
-                icon: const Icon(Icons.add_box_rounded),
-                label: const Text('Place Cube'),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  FloatingActionButton.extended(
+                    heroTag: 'place-cube',
+                    onPressed: _canPlaceCube && !_modelLoading
+                        ? _placeCube
+                        : null,
+                    backgroundColor: _canPlaceCube
+                        ? null
+                        : colors.surfaceContainerHighest,
+                    foregroundColor: _canPlaceCube
+                        ? null
+                        : colors.onSurfaceVariant,
+                    icon: const Icon(Icons.add_box_rounded),
+                    label: const Text('Place Cube'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _canPlaceCube && !_modelLoading
+                        ? _prepareChair
+                        : null,
+                    icon: const Icon(Icons.chair_alt_outlined),
+                    label: const Text('Place Chair'),
+                  ),
+                ],
               ),
             ),
           ),

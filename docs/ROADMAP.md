@@ -42,7 +42,7 @@
 - **Status:** Plugin and Android example implemented. Analysis, tests, and APK builds passed.
 - **Completion checks:** The example app passes analysis, tests, and an Android debug build. A supported Android device confirms camera startup, plane detection, cube placement, and pause/resume.
 
-### Phase 2: Object Placement (Current Implementation)
+### Phase 2: Object Placement
 - **Goal:** Native anchor management and procedural object placement.
 - **Deliverables:**
   - Native hit testing on plane polygon
@@ -54,25 +54,28 @@
 
 ### Phase 3: GLB Asset Pipeline
 - **Goal:** Replace procedural cubes with real 3D furniture models.
-- **Architectural Shift:** Replace handwritten OpenGL ES 2.0 renderer with **Google Filament** on Android (and prepare RealityKit for iOS).
+- **Architectural Shift:** Use **Google Filament** for Android furniture rendering. Keep the existing ARCore camera feed and cube test path.
 - **Deliverables:**
   - Asynchronous `.glb` downloading, decoding, and instancing
   - Multi-tier `AssetRepository` (Memory Cache $\to$ Disk Cache $\to$ Network)
   - Scale normalization (normalizing vendor CAD/3D model scales on load)
   - Bounding box calculation for accurate spatial footprints
+- **Status:** Implemented. Flutter analysis, tests, and Android debug/release builds passed. The bundled chair appeared on the Galaxy M31. Device performance and a hosted catalog GLB test are open.
 
 ### Phase 3.5: Asset Validation Pipeline
 - **Goal:** Pre-processing and asset optimization.
 - **Deliverables:**
-  - Automated asset validator: ensures polycounts, texture sizes, and materials meet mobile budget before ingestion into the e-commerce catalog.
+  - Automated [catalog GLB validator](ASSET_VALIDATION.md) with structural checks, mobile geometry and material limits, and a JSON report for intake.
+  - GitHub Actions validates bundled assets and runs the policy tests.
+- **Status:** Intake validator implemented. Catalog upload enforcement belongs in the host backend.
 
-### Phase 4: Interaction System
+### Phase 4: Interaction System (Current Implementation)
 - **Goal:** Manipulate furniture in AR space.
 - **Deliverables:**
-  - Touch gestures: 1-finger drag (translation on plane), 2-finger twist (yaw rotation), 2-finger pinch (scale constraints)
-  - Centralized `SelectionManager` on the native Scene (selection state belongs to the scene, not Flutter widgets)
-  - Visual selection indicators (bounding outline, ground shadow/ring)
-  - Delete, duplicate, and transform callbacks to Flutter
+  - One-finger drag along the object's floor plane, two-finger twist for yaw, and two-finger pinch within 0.5×–2× scale
+  - Native `SelectionManager` with a projected bounding outline around the selected object
+  - Delete the selected object, place a duplicate with the next floor tap, and receive committed transforms in Flutter
+- **Status:** Implemented on Android. Galaxy M31 logs confirmed cube drag, rotation, and resizing. Chair gestures, duplication, deletion, and visual sign-off remain open. Contact shadows remain part of Phase 9.
 
 ### Phase 5: Scene System
 - **Goal:** The engine understands an entire room layout.

@@ -77,6 +77,40 @@ channel delivers successful changes in that order.
 Each cube has its own local anchor. IDs and positions are scoped to the
 current session.
 
+### Phase 3 model contract
+
+| Command | Arguments | Result |
+|---|---|---|
+| `prepareModel` | `{url?: String, targetWidthMeters: double}`. Omit URL for the bundled chair. A supplied URL must use HTTPS and serve a self-contained GLB. | `{width: double, height: double, depth: double}` in meters after the model is decoded and ready to place. Failures return a platform error. |
+
+A successful prepare arms the next valid floor tap. Existing placement and
+removal events carry the same UUID and position payloads. Native Android
+normalizes the width uniformly, grounds the bottom of the model bounds at the
+anchor, and lets Filament render the model over the existing camera surface.
+File loading runs off the render thread. The renderer owns decoded model
+resources and releases them when no placed or pending object uses them.
+
+### Phase 4 interaction contract
+
+Use the existing session and event channels. Android owns selection,
+gestures, and committed transforms. Flutter receives:
+
+| Event | Data |
+|---|---|
+| `selectionChanged` | `{id: String}` for selection, or an empty map when cleared. |
+| `objectTransformed` | `{id: String, position: {x, y, z}, yawRadians: double, scale: double}` after a completed gesture or duplication. Position is in session meters, yaw is relative to the object's anchor, and scale is relative to its original prepared dimensions. |
+
+`duplicateSelected` takes no arguments and returns a boolean. A true result
+arms a copy of the selected object for the next valid floor tap. It receives
+an independent anchor and a new ID via the existing placement event.
+Delete uses the existing `removeObject(id)` command.
+
+The native view picks the closest object intersected by the touch ray using
+its transformed bounds. Drag previews stay at the original floor height and
+move the anchor once when committed. A two-finger gesture adjusts yaw and
+uniform scale together, with scale constrained to 0.5 through 2 times the
+original dimensions. Tracking loss cancels an unfinished gesture.
+
 ## 3. Technology Stack Decisions
 
 | Subsystem | Android Choice | iOS Choice (Future) | Justification |

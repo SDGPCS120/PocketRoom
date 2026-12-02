@@ -1,0 +1,36 @@
+name: AR Asset Validation
+
+on:
+  push:
+    branches: [ar-engine]
+    paths:
+      - 'android/src/main/assets/**'
+      - 'tools/asset-validation/**'
+      - '.github/workflows/ar-assets.yml'
+  pull_request:
+    branches: [ar-engine]
+    paths:
+      - 'android/src/main/assets/**'
+      - 'tools/asset-validation/**'
+      - '.github/workflows/ar-assets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/asset-validation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/asset-validation/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run check:bundled
