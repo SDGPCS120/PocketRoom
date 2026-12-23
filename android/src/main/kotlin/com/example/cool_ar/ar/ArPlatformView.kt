@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.SurfaceTexture
 import android.opengl.GLSurfaceView
+import android.util.AtomicFile
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -11,6 +12,7 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.platform.PlatformView
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -75,7 +77,7 @@ class ArPlatformView(
         glSurfaceView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         methodChannelHandler = ArMethodChannelHandler(
             messenger, arManager, AssetRepository(activity.applicationContext)::load,
-            ::queueCommand, ::stopSession,
+            ::queueCommand, ::stopSession, AtomicFile(File(activity.filesDir, "cool_ar_scene.json")),
         )
 
         // Forward touch events to ArManager for hit-testing

@@ -59,7 +59,8 @@ class ARSession {
     await _methodChannel.invokeMethod('placeObject', config.toMap());
   }
 
-  /// Decode a self-contained HTTPS GLB and arm it for the next floor tap.
+  /// Decode a self-contained GLB from HTTPS or a Google Drive file link.
+  /// Arms the model for the next floor tap.
   /// Omitting [source] prepares the bundled sample chair.
   Future<ARModelBounds> prepareModel({
     Uri? source,
@@ -112,6 +113,39 @@ class ARSession {
   /// Remove all objects from this session and return the number removed.
   Future<int> clearObjects() async =>
       await _methodChannel.invokeMethod<int>('clearObjects') ?? 0;
+
+  /// Export the committed room-relative layout as versioned JSON.
+  Future<String> exportScene() async =>
+      (await _methodChannel.invokeMethod<String>('exportScene'))!;
+
+  /// Write the committed layout to the app's local saved slot.
+  Future<void> saveScene() => _methodChannel.invokeMethod<void>('saveScene');
+
+  /// Restore a versioned layout. A true result means it awaits a floor tap.
+  Future<bool> restoreScene(String json) =>
+      _restore('restoreScene', {'json': json});
+
+  /// Restore the locally saved layout. A true result means it awaits a floor tap.
+  Future<bool> restoreSavedScene() => _restore('restoreSavedScene');
+
+  /// Apply the previous committed edit, if any.
+  Future<bool> undoScene() async =>
+      await _methodChannel.invokeMethod<bool>('undoScene') ?? false;
+
+  /// Reapply the next committed edit, if any.
+  Future<bool> redoScene() async =>
+      await _methodChannel.invokeMethod<bool>('redoScene') ?? false;
+
+  /// Clear the layout. The operation can be undone during this session.
+  Future<void> resetScene() => _methodChannel.invokeMethod<void>('resetScene');
+
+  Future<bool> _restore(String method, [Map<String, Object>? arguments]) async {
+    final response = await _methodChannel.invokeMapMethod<String, bool>(
+      method,
+      arguments,
+    );
+    return response?['awaitingOrigin'] ?? false;
+  }
 
   /// Clean up resources.
   ///

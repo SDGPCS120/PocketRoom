@@ -71,6 +71,12 @@ class ArEventEmitter : EventChannel.StreamHandler {
         emit(mapOf("type" to "objectsCleared", "data" to emptyMap<String, Any>()))
     }
 
+    fun emitSceneChanged(canUndo: Boolean, canRedo: Boolean, awaitingOrigin: Boolean) {
+        emit(mapOf("type" to "sceneChanged", "data" to mapOf(
+            "canUndo" to canUndo, "canRedo" to canRedo, "awaitingOrigin" to awaitingOrigin,
+        )))
+    }
+
     fun emitError(message: String) {
         emit(mapOf("type" to "error", "data" to mapOf("message" to message)))
     }

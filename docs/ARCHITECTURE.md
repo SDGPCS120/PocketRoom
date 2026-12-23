@@ -81,7 +81,7 @@ current session.
 
 | Command | Arguments | Result |
 |---|---|---|
-| `prepareModel` | `{url?: String, targetWidthMeters: double}`. Omit URL for the bundled chair. A supplied URL must use HTTPS and serve a self-contained GLB. | `{width: double, height: double, depth: double}` in meters after the model is decoded and ready to place. Failures return a platform error. |
+| `prepareModel` | `{url?: String, targetWidthMeters: double}`. Omit URL for the bundled chair. Supply an HTTPS URL for a self-contained GLB or a downloadable Google Drive file link. | `{width: double, height: double, depth: double}` in meters after the model is decoded and ready to place. Failures return a platform error. |
 
 A successful prepare arms the next valid floor tap. Existing placement and
 removal events carry the same UUID and position payloads. Native Android
@@ -106,10 +106,39 @@ an independent anchor and a new ID via the existing placement event.
 Delete uses the existing `removeObject(id)` command.
 
 The native view picks the closest object intersected by the touch ray using
-its transformed bounds. Drag previews stay at the original floor height and
+its transformed bounds. The Android overlay draws a bounding outline and a
+floor ring projected from the same transform as the selected object. Drag
+previews stay at the original floor height and
 move the anchor once when committed. A two-finger gesture adjusts yaw and
 uniform scale together, with scale constrained to 0.5 through 2 times the
 original dimensions. Tracking loss cancels an unfinished gesture.
+
+### Phase 5 scene contract
+
+The existing session channel adds these commands.
+
+| Command | Arguments | Result |
+|---|---|---|
+| `exportScene` | None | Versioned scene JSON string |
+| `saveScene` | None | Null after the app-private saved layout is written |
+| `restoreScene` | `{json: String}` | `{awaitingOrigin: bool}` after loading. A fresh session with a nonempty layout waits for a floor tap. |
+| `restoreSavedScene` | None | Same result as `restoreScene`, or an error if there is no saved layout |
+| `undoScene`, `redoScene` | None | Boolean indicating whether a history entry was applied |
+| `resetScene` | None | Null after clearing the current layout. Reset is undoable. |
+
+`sceneChanged {canUndo: bool, canRedo: bool, awaitingOrigin: bool}` reports history availability and whether a restored layout is waiting for a floor tap. Scene replacement sends the existing clear, placement, and transform events after the replacement succeeds.
+
+Scene JSON version `1` has `version`, `objects`, and `metadata`. Nodes have a unique `id`, optional `parentId`, a `kind` of `group`, `cube`, or `model`, and `transform` with `x`, `y`, `z`, `yawRadians`, and uniform `scale`. Node transforms are relative to their parent or the room origin. Cubes carry `size` and four `color` components. Models carry `targetWidthMeters` and an optional HTTPS `url` for catalog assets. Omitting `url` uses the bundled chair. The layout stores room-relative geometry and metadata. A new AR session establishes its physical origin from a new tracked floor tap.
+
+### Phase 6 model catalog contract
+
+By default, **Catalog Models** in the standalone example lists the GLBs directly inside the shared Drive `Models` folder. The example scans the folder each time the picker opens and uses a 0.5 m placement width for Drive-only entries. Set `POCKETROOM_DRIVE_MODELS_URL` at build time to select a different public folder.
+
+Set `POCKETROOM_AR_CATALOG_URL` to the backend's `GET /ar-models` endpoint for standalone Firestore model records. Each `Models` document stores `name`, `modelURL`, and numeric `W`, `H`, and `L` in meters. The backend returns `id`, `name`, `modelUrl`, `targetWidthMeters`, and `dimensionsMeters` with `width`, `height`, and `length`. The picker displays all three dimensions. Android loads the file URL and uses the stored width with uniform scaling. The optional `after` query parameter takes the previous page's `nextCursor`.
+
+The existing `GET /products/ar-models` endpoint remains available for product-backed catalogs. It returns `id`, `name`, `modelUrl`, and `targetWidthMeters` from `products`.
+
+Firestore product metadata uses `modelURL`, an HTTPS GLB, Drive file link, or public Drive folder link, and optional `modelWidthMeters` from 0.01 to 20. Legacy `dimensions.width` is in centimeters. The backend uses a valid model width first, then the product width in meters, then 0.5 m. The model bytes live at their file URL. The standalone demo resolves a Drive folder through its public listing and looks for GLBs directly inside it. It selects the single result automatically or asks the user to choose when there are several. Only the resolved file URL and width reach `prepareModel`. Saved layouts retain that file URL.
 
 ## 3. Technology Stack Decisions
 

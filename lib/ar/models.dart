@@ -28,6 +28,7 @@ enum AREventType {
   objectsCleared,
   selectionChanged,
   objectTransformed,
+  sceneChanged,
   error,
 }
 
@@ -51,6 +52,9 @@ typedef ARObjectTransform = ({
   double scale,
 });
 
+/// Availability of layout history and whether it needs a floor origin.
+typedef ARSceneState = ({bool canUndo, bool canRedo, bool awaitingOrigin});
+
 /// An event emitted from the native AR session via EventChannel.
 class AREvent {
   final AREventType type;
@@ -70,6 +74,7 @@ class AREvent {
       'objectsCleared' => AREventType.objectsCleared,
       'selectionChanged' => AREventType.selectionChanged,
       'objectTransformed' => AREventType.objectTransformed,
+      'sceneChanged' => AREventType.sceneChanged,
       'error' => AREventType.error,
       _ => AREventType.error,
     };
@@ -145,6 +150,17 @@ class AREvent {
       return null;
     }
     return (x: x.toDouble(), y: y.toDouble(), z: z.toDouble());
+  }
+
+  ARSceneState? get sceneState {
+    if (type != AREventType.sceneChanged) return null;
+    final canUndo = data['canUndo'];
+    final canRedo = data['canRedo'];
+    final awaitingOrigin = data['awaitingOrigin'];
+    if (canUndo is! bool || canRedo is! bool || awaitingOrigin is! bool) {
+      return null;
+    }
+    return (canUndo: canUndo, canRedo: canRedo, awaitingOrigin: awaitingOrigin);
   }
 
   /// Convenience getter for error messages.

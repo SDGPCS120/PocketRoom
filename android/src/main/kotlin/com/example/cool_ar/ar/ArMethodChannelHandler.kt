@@ -2,9 +2,12 @@ package com.example.cool_ar.ar
 
 import android.os.Handler
 import android.os.Looper
+import android.util.AtomicFile
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 
 /**
@@ -18,11 +21,13 @@ class ArMethodChannelHandler(
     private val loadAsset: (String?) -> ByteArray,
     private val queueCommand: (() -> Unit) -> Boolean,
     private val stopSession: () -> Unit,
+    private val sceneFile: AtomicFile,
 ) : MethodChannel.MethodCallHandler {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val assetWorker = Executors.newSingleThreadExecutor()
     private var pendingModel: MethodChannel.Result? = null
+    private var pendingScene: MethodChannel.Result? = null
     private val channel = MethodChannel(messenger, "cool_ar/ar/session")
 
     init {
@@ -71,6 +76,45 @@ class ArMethodChannelHandler(
 
             "clearObjects" -> runOnRenderer(result) { arManager.clearObjects() }
 
+            "exportScene" -> runOnRenderer(result) { arManager.exportScene() }
+            "resetScene" -> runOnRenderer(result) { arManager.clearObjects(); null }
+            "saveScene" -> sceneCommand(result) { done ->
+                dispatchScene(done) {
+                    val json = arManager.exportScene()
+                    assetWorker.execute {
+                        done(runCatching<Nothing?> {
+                            writeScene(json)
+                            Log.i("SceneManager", "Saved layout to local storage")
+                            null
+                        })
+                    }
+                }
+            }
+            "restoreScene", "restoreSavedScene" -> sceneCommand(result) { done ->
+                val json = call.argument<String>("json")
+                assetWorker.execute {
+                    val snapshot = runCatching {
+                        val source = if (call.method == "restoreSavedScene") readScene()
+                            else requireNotNull(json) { "Scene JSON is required." }
+                        SceneSnapshot.decode(source)
+                    }
+                    mainHandler.post {
+                        if (pendingScene === result) snapshot.fold(
+                            onSuccess = { scene -> dispatchScene(done) {
+                                arManager.restoreScene(scene, ::loadSceneAsset) { loaded ->
+                                    done(loaded.map { mapOf("awaitingOrigin" to it) })
+                                }
+                            } },
+                            onFailure = { done(Result.failure(it)) },
+                        )
+                    }
+                }
+            }
+            "undoScene", "redoScene" -> sceneCommand(result) { done ->
+                val offset = if (call.method == "undoScene") -1 else 1
+                dispatchScene(done) { arManager.navigateScene(offset, ::loadSceneAsset, done) }
+            }
+
             "dispose" -> {
                 stopSession()
                 result.success(null)
@@ -89,8 +133,8 @@ class ArMethodChannelHandler(
             result.error("INVALID_MODEL", "Provide an optional HTTPS URL and a width from 0.01 to 20 meters.", null)
             return
         }
-        if (pendingModel != null) {
-            result.error("MODEL_BUSY", "Another model is loading.", null)
+        if (pendingModel != null || pendingScene != null) {
+            result.error("MODEL_BUSY", "Another model or layout is loading.", null)
             return
         }
         val url = source as? String
@@ -137,7 +181,63 @@ class ArMethodChannelHandler(
         }
     }
 
+    private fun sceneCommand(result: MethodChannel.Result, start: ((Result<Any?>) -> Unit) -> Unit) {
+        if (pendingScene != null || pendingModel != null) {
+            result.error("SCENE_BUSY", "Another model or layout command is running.", null)
+            return
+        }
+        pendingScene = result
+        val done: (Result<Any?>) -> Unit = { value ->
+            mainHandler.post {
+                if (pendingScene === result) {
+                    pendingScene = null
+                    value.fold(
+                        onSuccess = { result.success(it) },
+                        onFailure = { result.error("SCENE_ERROR", it.message, null) },
+                    )
+                }
+            }
+        }
+        try {
+            start(done)
+        } catch (error: Exception) {
+            done(Result.failure(error))
+        }
+    }
+
+    private fun dispatchScene(done: (Result<Any?>) -> Unit, command: () -> Unit) {
+        if (!queueCommand {
+            try { command() } catch (error: Exception) { done(Result.failure(error)) }
+        }) done(Result.failure(IllegalStateException("The AR view is not active.")))
+    }
+
+    private fun loadSceneAsset(url: String?, done: (Result<ByteArray>) -> Unit) {
+        assetWorker.execute {
+            val bytes = runCatching { loadAsset(url) }
+            mainHandler.post { queueCommand { done(bytes) } }
+        }
+    }
+
+    private fun writeScene(json: String) {
+        val stream = sceneFile.startWrite()
+        try {
+            stream.write(json.encodeToByteArray())
+            sceneFile.finishWrite(stream)
+        } catch (error: Exception) {
+            sceneFile.failWrite(stream)
+            throw error
+        }
+    }
+
+    private fun readScene() = try {
+        sceneFile.readFully().decodeToString()
+    } catch (_: FileNotFoundException) {
+        error("No saved layout. Use Save Layout first.")
+    }
+
     fun dispose() {
+        pendingScene?.error("AR_UNAVAILABLE", "The AR view was closed.", null)
+        pendingScene = null
         pendingModel?.let {
             finishModel(it, Result.failure(IllegalStateException("The AR view was closed.")))
         }

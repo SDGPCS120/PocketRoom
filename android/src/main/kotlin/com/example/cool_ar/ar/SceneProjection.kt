@@ -4,11 +4,26 @@ import android.graphics.RectF
 import android.opengl.Matrix
 import com.google.ar.core.TrackingState
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** Projects and picks the same grounded bounds used by the scene renderer. */
 internal class SceneProjection {
+    private companion object {
+        const val RING_VERTEX_COUNT = 32
+        // Enclose the object's rectangular footprint and leave a small margin.
+        const val RING_RADIUS_FACTOR = 0.76f
+        val unitRing = FloatArray(RING_VERTEX_COUNT * 2).apply {
+            for (vertex in 0 until RING_VERTEX_COUNT) {
+                val angle = vertex * 2.0 * Math.PI / RING_VERTEX_COUNT
+                this[vertex * 2] = cos(angle).toFloat()
+                this[vertex * 2 + 1] = sin(angle).toFloat()
+            }
+        }
+    }
+
     var width = 0
     var height = 0
     private val clip = FloatArray(16)
@@ -56,11 +71,17 @@ internal class SceneProjection {
         return floatArrayOf(origin[0] + dx, floor, origin[2] + dz)
     }
 
-    fun outline(objectInScene: PlacedObject): RectF? {
+    fun selection(objectInScene: PlacedObject): ProjectedSelection? {
         if (!valid || objectInScene.anchor.trackingState != TrackingState.TRACKING) return null
         objectInScene.writeMatrix(objectMatrix)
         Matrix.multiplyMM(clipObject, 0, clip, 0, objectMatrix, 0)
         val bounds = objectInScene.bounds
+        val outline = outline(bounds)
+        val ring = groundRing(bounds)
+        return if (outline == null && ring == null) null else ProjectedSelection(outline, ring)
+    }
+
+    private fun outline(bounds: LocalBounds): RectF? {
         val input = FloatArray(4).apply { this[3] = 1f }
         val point = FloatArray(4)
         val rect = RectF(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
@@ -70,8 +91,8 @@ internal class SceneProjection {
             input[2] = bounds.depth / 2 * if (corner and 4 == 0) -1 else 1
             Matrix.multiplyMV(point, 0, clipObject, 0, input, 0)
             if (point[3] <= 0.01f) return null
-            val px = (point[0] / point[3] + 1f) * width / 2
-            val py = (1f - point[1] / point[3]) * height / 2
+            val px = screenX(point)
+            val py = screenY(point)
             rect.left = min(rect.left, px)
             rect.top = min(rect.top, py)
             rect.right = max(rect.right, px)
@@ -79,6 +100,28 @@ internal class SceneProjection {
         }
         return rect.takeIf { it.intersect(0f, 0f, width.toFloat(), height.toFloat()) }
     }
+
+    private fun groundRing(bounds: LocalBounds): FloatArray? {
+        val radiusX = bounds.width * RING_RADIUS_FACTOR
+        val radiusZ = bounds.depth * RING_RADIUS_FACTOR
+        // Local y=0 is the anchor plane for both furniture and the prototype cube.
+        val local = floatArrayOf(0f, 0f, 0f, 1f)
+        val point = FloatArray(4)
+        val ring = FloatArray(unitRing.size)
+        for (index in ring.indices step 2) {
+            local[0] = unitRing[index] * radiusX
+            local[2] = unitRing[index + 1] * radiusZ
+            Matrix.multiplyMV(point, 0, clipObject, 0, local, 0)
+            if (point[3] <= 0.01f) return null
+            ring[index] = screenX(point)
+            ring[index + 1] = screenY(point)
+        }
+        return ring
+    }
+
+    private fun screenX(point: FloatArray) = (point[0] / point[3] + 1f) * width / 2
+
+    private fun screenY(point: FloatArray) = (1f - point[1] / point[3]) * height / 2
 
     private fun ray(x: Float, y: Float): Pair<FloatArray, FloatArray>? {
         if (!valid) return null
@@ -113,3 +156,6 @@ internal class SceneProjection {
         return near
     }
 }
+
+/** Screen-space indicator geometry. Published once by the render thread. */
+internal class ProjectedSelection(val outline: RectF?, val groundRing: FloatArray?)

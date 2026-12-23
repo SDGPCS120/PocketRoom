@@ -58,17 +58,32 @@ internal class AssetRepository(private val context: Context) {
     }
 
     private fun download(url: URL): ByteArray {
-        val connection = url.openConnection() as HttpsURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 8_000
-            require(connection.responseCode == 200) { "The model server did not return a GLB." }
-            require(connection.contentLength <= MAX_MODEL_BYTES) { "The GLB exceeds 12 MiB." }
-            return connection.inputStream.use(::readModel)
-        } finally {
-            connection.disconnect()
+        val driveDownload = DriveModelUrl.download(url)
+        var target = driveDownload ?: url
+        for (redirects in 0..MAX_DRIVE_REDIRECTS) {
+            val connection = target.openConnection() as HttpsURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 8_000
+                connection.readTimeout = 8_000
+                val status = connection.responseCode
+                if (status == 200) {
+                    require(connection.contentLengthLong <= MAX_MODEL_BYTES) { "The GLB exceeds 12 MiB." }
+                    require(driveDownload == null || !connection.contentType.orEmpty().startsWith("text/html", true)) {
+                        "Google Drive returned a page instead of a GLB. Check that the shared file allows downloads."
+                    }
+                    return connection.inputStream.use(::readModel)
+                }
+                val location = connection.getHeaderField("Location")
+                require(driveDownload != null && status in DRIVE_REDIRECT_CODES && location != null) {
+                    "The model server did not return a GLB (HTTP $status)."
+                }
+                target = DriveModelUrl.redirect(target, location)
+            } finally {
+                connection.disconnect()
+            }
         }
+        error("The Google Drive download redirected too many times.")
     }
 
     private fun readModel(input: InputStream): ByteArray {
@@ -102,5 +117,7 @@ internal class AssetRepository(private val context: Context) {
     private companion object {
         const val MAX_MODEL_BYTES = 12 * 1024 * 1024
         const val MAX_DISK_BYTES = 48L * 1024 * 1024
+        const val MAX_DRIVE_REDIRECTS = 3
+        val DRIVE_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
 }

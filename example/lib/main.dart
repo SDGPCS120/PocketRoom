@@ -1,16 +1,23 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:cool_ar/cool_ar.dart';
 
+import 'ar_model_catalog.dart';
+import 'catalog_model_picker.dart';
+import 'drive_model_folder.dart';
+
 void main() {
   runApp(const CoolARApp());
 }
 
 class CoolARApp extends StatelessWidget {
-  const CoolARApp({super.key});
+  const CoolARApp({super.key, this.catalog = defaultArModelCatalog});
+
+  final ArModelCatalog catalog;
 
   @override
   Widget build(BuildContext context) {
@@ -24,17 +31,21 @@ class CoolARApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const ARDemoScreen(),
+      home: ARDemoScreen(catalog: catalog),
     );
   }
 }
 
 class ARDemoScreen extends StatefulWidget {
-  const ARDemoScreen({super.key});
+  const ARDemoScreen({super.key, required this.catalog});
+
+  final ArModelCatalog catalog;
 
   @override
   State<ARDemoScreen> createState() => _ARDemoScreenState();
 }
+
+enum _LayoutAction { undo, redo, save, restore, reset, loadModel, catalog }
 
 class _ARDemoScreenState extends State<ARDemoScreen> {
   static const _trackingRecoveryDelay = Duration(milliseconds: 400);
@@ -51,7 +62,13 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
   final _placedObjects = <String, ARPlacedObject>{};
   String? _selectedId;
   bool _sceneCommandPending = false;
-  bool _modelLoading = false;
+  ARSceneState _sceneState = (
+    canUndo: false,
+    canRedo: false,
+    awaitingOrigin: false,
+  );
+  String? _loadingModel;
+  bool get _modelLoading => _loadingModel != null;
   String? _modelPrompt;
 
   StreamSubscription<AREvent>? _eventSub;
@@ -117,6 +134,9 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
           _selectedId = null;
           _modelPrompt = null;
         });
+      case AREventType.sceneChanged:
+        final state = event.sceneState;
+        if (state != null) setState(() => _sceneState = state);
       case AREventType.error:
         setState(() => _lastError = event.errorMessage);
     }
@@ -141,30 +161,164 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
     }
   }
 
-  Future<void> _prepareChair() async {
-    if (!_canPlaceCube || _modelLoading) return;
+  Future<void> _prepareModel({
+    Uri? source,
+    String? name,
+    double widthMeters = 0.5,
+  }) async {
+    if (!_sessionReady || _modelLoading) return;
+    final label = name ?? (source == null ? 'Chair' : 'Model');
     setState(() {
-      _modelLoading = true;
+      _loadingModel = label.toLowerCase();
       _modelPrompt = null;
       _lastError = null;
     });
     try {
-      final bounds = await _session.prepareModel(targetWidthMeters: 0.5);
+      final bounds = await _session.prepareModel(
+        source: source,
+        targetWidthMeters: widthMeters,
+      );
       if (!mounted) return;
       setState(() {
         _modelPrompt =
-            'Chair ready (${(bounds.width * 100).round()} cm wide). Tap the floor.';
+            '$label ready (${(bounds.width * 100).round()} cm wide). Tap the floor.';
       });
     } on PlatformException catch (error) {
       if (mounted) setState(() => _lastError = error.message);
     } finally {
-      if (mounted) setState(() => _modelLoading = false);
+      if (mounted) setState(() => _loadingModel = null);
+    }
+  }
+
+  Future<void> _loadModelLink() async {
+    final form = GlobalKey<FormState>();
+    String link = '';
+    final source = await showDialog<Uri>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Load Model from Link'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: 'GLB file or Google Drive folder link',
+            ),
+            onChanged: (value) => link = value.trim(),
+            validator: (value) {
+              final uri = Uri.tryParse(link);
+              return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty
+                  ? null
+                  : 'Enter an HTTPS file or folder link.';
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, Uri.parse(link));
+              }
+            },
+            child: const Text('Load'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && source != null) await _prepareModelLink(source);
+  }
+
+  Future<void> _prepareModelLink(
+    Uri source, {
+    String? name,
+    double widthMeters = 0.5,
+  }) async {
+    try {
+      final folder = DriveModelFolder.fromLink(source);
+      if (folder == null) {
+        await _prepareModel(
+          source: source,
+          name: name,
+          widthMeters: widthMeters,
+        );
+        return;
+      }
+
+      setState(() => _loadingModel = 'Drive folder');
+      final List<DriveModelFile> files;
+      try {
+        files = await folder.list();
+      } finally {
+        if (mounted) setState(() => _loadingModel = null);
+      }
+      if (!mounted) return;
+      if (files.isEmpty) {
+        throw const FormatException(
+          'No GLB files found in this folder. Put the model directly in the shared folder.',
+        );
+      }
+      final file = files.length == 1
+          ? files.single
+          : await showDialog<DriveModelFile>(
+              context: context,
+              builder: (dialogContext) => SimpleDialog(
+                title: const Text('Models in Folder'),
+                children: [
+                  for (final file in files)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(dialogContext, file),
+                      child: Text(file.name),
+                    ),
+                ],
+              ),
+            );
+      if (!mounted || file == null) return;
+      await _prepareModel(
+        source: file.link,
+        name: files.length == 1 && name != null ? name : file.displayName,
+        widthMeters: widthMeters,
+      );
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _lastError = error.message);
+    } on IOException {
+      if (mounted) {
+        setState(() => _lastError = 'Could not reach the Google Drive folder.');
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(
+          () => _lastError = 'Google Drive took too long to list the folder.',
+        );
+      }
+    }
+  }
+
+  Future<void> _loadCatalogModel() async {
+    final model = await showDialog<CatalogModel>(
+      context: context,
+      builder: (context) => CatalogModelPicker(catalog: widget.catalog),
+    );
+    if (mounted && model != null) {
+      await _prepareModelLink(
+        model.source,
+        name: model.name,
+        widthMeters: model.targetWidthMeters,
+      );
     }
   }
 
   Future<void> _updateScene(Future<void> Function() command) async {
     if (_sceneCommandPending) return;
-    setState(() => _sceneCommandPending = true);
+    setState(() {
+      _sceneCommandPending = true;
+      _lastError = null;
+    });
     try {
       await command();
     } on PlatformException catch (error) {
@@ -173,6 +327,30 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
       if (mounted) setState(() => _sceneCommandPending = false);
     }
   }
+
+  Future<void> _editLayout(_LayoutAction action) => _updateScene(() async {
+    switch (action) {
+      case _LayoutAction.undo:
+        await _session.undoScene();
+      case _LayoutAction.redo:
+        await _session.redoScene();
+      case _LayoutAction.save:
+        await _session.saveScene();
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Layout saved')));
+        }
+      case _LayoutAction.restore:
+        await _session.restoreSavedScene();
+      case _LayoutAction.reset:
+        await _session.resetScene();
+      case _LayoutAction.loadModel:
+        await _loadModelLink();
+      case _LayoutAction.catalog:
+        await _loadCatalogModel();
+    }
+  });
 
   @override
   void dispose() {
@@ -198,7 +376,9 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
     return switch (_trackingState) {
       ARTrackingState.tracking =>
         _modelLoading
-            ? 'Loading chair...'
+            ? 'Loading $_loadingModel...'
+            : _sceneState.awaitingOrigin
+            ? 'Tap the floor to place the saved layout.'
             : _modelPrompt ??
                   (_selectedId == null
                       ? 'Tap a surface to place, or tap an object to select it'
@@ -256,6 +436,49 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
                       _statusText,
                       style: const TextStyle(color: Colors.white, fontSize: 14),
                     ),
+                  ),
+                  PopupMenuButton<_LayoutAction>(
+                    tooltip: 'Room layout',
+                    iconColor: Colors.white,
+                    enabled:
+                        _sessionReady &&
+                        !_sceneCommandPending &&
+                        !_modelLoading,
+                    onSelected: _editLayout,
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: _LayoutAction.catalog,
+                        child: Text('Catalog Models'),
+                      ),
+                      PopupMenuItem(
+                        value: _LayoutAction.undo,
+                        enabled: _canPlaceCube && _sceneState.canUndo,
+                        child: const Text('Undo'),
+                      ),
+                      PopupMenuItem(
+                        value: _LayoutAction.redo,
+                        enabled: _canPlaceCube && _sceneState.canRedo,
+                        child: const Text('Redo'),
+                      ),
+                      PopupMenuItem(
+                        value: _LayoutAction.save,
+                        enabled: !_sceneState.awaitingOrigin,
+                        child: const Text('Save Layout'),
+                      ),
+                      PopupMenuItem(
+                        value: _LayoutAction.restore,
+                        enabled: _canPlaceCube,
+                        child: const Text('Restore Layout'),
+                      ),
+                      const PopupMenuItem(
+                        value: _LayoutAction.reset,
+                        child: Text('Reset Layout'),
+                      ),
+                      const PopupMenuItem(
+                        value: _LayoutAction.loadModel,
+                        child: Text('Load Model from Link'),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -335,7 +558,8 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
                 children: [
                   FloatingActionButton.extended(
                     heroTag: 'place-cube',
-                    onPressed: _canPlaceCube && !_modelLoading
+                    onPressed:
+                        _canPlaceCube && !_modelLoading && !_sceneCommandPending
                         ? _placeCube
                         : null,
                     backgroundColor: _canPlaceCube
@@ -348,8 +572,9 @@ class _ARDemoScreenState extends State<ARDemoScreen> {
                     label: const Text('Place Cube'),
                   ),
                   FilledButton.icon(
-                    onPressed: _canPlaceCube && !_modelLoading
-                        ? _prepareChair
+                    onPressed:
+                        _canPlaceCube && !_modelLoading && !_sceneCommandPending
+                        ? () => _prepareModel()
                         : null,
                     icon: const Icon(Icons.chair_alt_outlined),
                     label: const Text('Place Chair'),

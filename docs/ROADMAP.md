@@ -69,13 +69,13 @@
   - GitHub Actions validates bundled assets and runs the policy tests.
 - **Status:** Intake validator implemented. Catalog upload enforcement belongs in the host backend.
 
-### Phase 4: Interaction System (Current Implementation)
+### Phase 4: Interaction System
 - **Goal:** Manipulate furniture in AR space.
 - **Deliverables:**
   - One-finger drag along the object's floor plane, two-finger twist for yaw, and two-finger pinch within 0.5×–2× scale
-  - Native `SelectionManager` with a projected bounding outline around the selected object
+  - Native `SelectionManager` with a projected bounding outline and floor ring around the selected object
   - Delete the selected object, place a duplicate with the next floor tap, and receive committed transforms in Flutter
-- **Status:** Implemented on Android. Galaxy M31 logs confirmed cube drag, rotation, and resizing. Chair gestures, duplication, deletion, and visual sign-off remain open. Contact shadows remain part of Phase 9.
+- **Status:** Implemented on Android. Verified selection indicators, gestures, duplicate, and delete on the Galaxy M31. The tracking-loss cancellation check is open. Contact shadows remain part of Phase 9.
 
 ### Phase 5: Scene System
 - **Goal:** The engine understands an entire room layout.
@@ -84,14 +84,17 @@
   - Versioned JSON scene serialization (`version`, `objects`, `metadata`)
   - Immutable snapshot-based Undo/Redo (`HistoryManager`)
   - Scene save, restore, and reset
+- **Status:** Implemented on Android. The example saves one local layout. In a new session, restoring it prompts for a floor origin. Nested groups can be authored through the JSON API.
 
-### Phase 6: E-commerce Integration
-- **Goal:** Integrate with the existing Flutter e-commerce app (catalog, cart).
+### Phase 6: Catalog Models (Current Implementation)
+- **Goal:** Prove the engine can load catalog models. Connecting it to the existing Flutter e-commerce app (catalog, cart) is deferred to the final integration step (see below).
 - **Deliverables:**
+  - Standalone AR demo loads Firestore model metadata through the catalog API and places a selected model at its configured width.
   - Strict dependency inversion: `Product != FurnitureObject`
   - `FurnitureMapper` and `ProductAdapter` in the application layer
   - App depends on AR engine; AR engine has zero imports from e-commerce app
-  - "View Cart in Room" capability: every cart item becomes placeable furniture
+  - **Deferred to final integration:** `FurnitureMapper` and `ProductAdapter` in the shopping app, "View in Room" from product details, and "View Cart in Room" (every cart item becomes placeable furniture)
+- **Status:** The standalone demo reads the model name, dimensions, and Google Drive file link through the Firestore-backed catalog API. The Firestore emulator verified the read path. Live catalog checks require a deployed HTTPS backend. **Engine side complete (2026-12-23).** Shopping app and cart integration moved to the final integration step. The engine stays standalone until then.
 
 ### Phase 7: Collaboration (Multiplayer)
 - **Goal:** Shared AR sessions between multiple users in the same room.
@@ -125,3 +128,11 @@
   - In-engine performance monitoring (FPS HUD, memory budget, tracking telemetry)
   - Automated unit and integration test suite in CI
   - Public API documentation and comprehensive example showcase app
+
+### Final Integration: Shopping App Connection
+- **Decision (2026-12-23):** The AR engine stays standalone and is not connected to the shopping app until the engine phases are finished.
+- **Deliverables:**
+  - `FurnitureMapper` and `ProductAdapter` in the shopping app's application layer (`Product != FurnitureObject`)
+  - "View in Room" from product details and "View Cart in Room"
+  - Live HTTPS catalog check on a physical device (needs the catalog backend deployed; Cloud Run billing is currently disabled on `pocketroom-mobile`)
+- **Status:** Not started.

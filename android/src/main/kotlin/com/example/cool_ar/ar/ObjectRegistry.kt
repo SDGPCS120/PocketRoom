@@ -29,6 +29,12 @@ internal class ObjectRegistry(private val anchors: AnchorManager) {
         objects.clear()
         return removed
     }
+
+    fun replace(replacement: List<PlacedObject>): List<PlacedObject> {
+        val previous = clear()
+        for (placed in replacement) objects[placed.id] = placed
+        return previous
+    }
 }
 
 internal class PlacedObject(

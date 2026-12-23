@@ -58,11 +58,33 @@ internal class FurnitureRenderer {
     }
 
     fun prepare(source: String?, data: ByteArray, width: Float, done: (Result<Bounds>) -> Unit) {
+        load(source, data) { done(it.mapCatching { model -> arm(model, width) }) }
+    }
+
+    fun sceneInstance(source: String?, width: Float): Instance? = models[source]?.let { model ->
+        instanceOf(model, width)
+    }
+
+    fun loadSceneInstance(source: String?, data: ByteArray, width: Float, done: (Result<Instance>) -> Unit) {
+        load(source, data) { result ->
+            done(result.mapCatching { model ->
+                try {
+                    instanceOf(model, width)
+                } catch (error: Exception) {
+                    releaseUnused(model)
+                    throw error
+                }
+            })
+        }
+    }
+
+    private fun load(source: String?, data: ByteArray, done: (Result<Model>) -> Unit) {
         val cached = models[source]
         if (cached != null) {
-            done(runCatching { arm(cached, width) })
+            done(Result.success(cached))
             return
         }
+        check(loading == null) { "Another model is loading." }
         val asset = assets.createAsset(ByteBuffer.wrap(data))
         if (asset == null) {
             done(Result.failure(IllegalArgumentException("Could not decode the GLB model.")))
@@ -78,7 +100,7 @@ internal class FurnitureRenderer {
                 "The GLB must have finite, nonzero dimensions."
             }
             check(resources.asyncBeginLoad(asset)) { "Could not load GLB resources." }
-            loading = Load(Model(source, asset, extent, center), width, done)
+            loading = Load(Model(source, asset, extent, center), done)
         } catch (error: Exception) {
             resources.asyncCancelLoad()
             assets.destroyAsset(asset)
@@ -92,13 +114,15 @@ internal class FurnitureRenderer {
             resources.asyncUpdateLoad()
             if (resources.asyncGetLoadProgress() < 1f) return
             loading = null
-            current.done(runCatching { arm(current.model, current.width) })
+            models[current.model.source] = current.model
         } catch (error: Exception) {
             loading = null
             resources.asyncCancelLoad()
             assets.destroyAsset(current.model.asset)
             current.done(Result.failure(error))
+            return
         }
+        current.done(Result.success(current.model))
     }
 
     private fun arm(model: Model, width: Float): Bounds {
@@ -108,7 +132,7 @@ internal class FurnitureRenderer {
         val depth = 2 * model.extent[2] * scale
         require(scale.isFinite() && height.isFinite() && depth.isFinite()) { "Invalid scaled model bounds." }
         models[model.source] = model
-        armed = Armed(model, scale)
+        armed = Armed(model, width)
         if (previous != null && previous !== model) releaseUnused(previous)
         return Bounds(width, height, depth)
     }
@@ -117,18 +141,22 @@ internal class FurnitureRenderer {
 
     fun placeArmed(): Instance {
         val selected = checkNotNull(armed)
-        val instance = instanceOf(selected.model, selected.scale)
+        val instance = instanceOf(selected.model, selected.width)
         armed = null
         return instance
     }
 
-    fun duplicate(instance: Instance): Instance = instanceOf(instance.model, instance.scale)
+    fun duplicate(instance: Instance): Instance = instanceOf(instance.model, instance.targetWidth)
 
-    private fun instanceOf(model: Model, scale: Float): Instance {
+    private fun instanceOf(model: Model, width: Float): Instance {
+        val scale = width / (2 * model.extent[0])
+        require(scale.isFinite() && scale > 0f && model.extent.all { (2 * it * scale).isFinite() }) {
+            "Invalid scaled model bounds."
+        }
         val instance = model.free.removeFirstOrNull()
             ?: checkNotNull(assets.createInstance(model.asset)) { "Could not instance the GLB model." }
         model.active++
-        return Instance(model, instance, scale)
+        return Instance(model, instance, scale, width)
     }
 
     fun disarm() {
@@ -231,12 +259,12 @@ internal class FurnitureRenderer {
         var active = 0
     }
 
-    class Instance(val model: Model, val native: FilamentInstance, val scale: Float) {
+    class Instance(val model: Model, val native: FilamentInstance, val scale: Float, val targetWidth: Float) {
         var visible = false
     }
 
-    private data class Armed(val model: Model, val scale: Float)
-    private data class Load(val model: Model, val width: Float, val done: (Result<Bounds>) -> Unit)
+    private data class Armed(val model: Model, val width: Float)
+    private data class Load(val model: Model, val done: (Result<Model>) -> Unit)
 
     companion object {
         private const val MIN_SUBMISSION_INTERVAL_NS = 31_000_000L

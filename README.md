@@ -48,7 +48,7 @@ Flutter acts purely as the business and presentation layer. Native code handles 
 - **Spatial Object Placement:** Objects are anchored to real-world physical coordinates and remain locked in place as the user moves around the room.
 - **Interactive Manipulation (Phases 3–4):** Intuitive touch gestures to slide objects across floor planes (1-finger drag), yaw rotation (2-finger twist), and height/elevation adjustment.
 - **Multiplayer Shared Sessions (Phase 7):** Two or more users in the same room can collaborate in real time (one user moves a chair, the other sees it move instantly on their screen) using **Google Cloud Anchors** for coordinate alignment and local Wi-Fi / WebSockets for live state synchronization.
-- **Cart-to-Room Integration (Phase 6):** Every item in the customer's e-commerce cart is automatically available as placeable 3D furniture inside the AR space.
+- **Cart-to-Room Integration (final integration step):** Every item in the customer's e-commerce cart will be available as placeable 3D furniture inside the AR space. The engine loads catalog models today (Phase 6) and stays standalone until this step.
 
 ---
 

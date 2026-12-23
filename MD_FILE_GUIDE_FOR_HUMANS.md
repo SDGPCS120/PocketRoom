@@ -58,7 +58,7 @@ When building software with AI coding agents (like Google Antigravity, Claude Co
   - *Phase 3:* 3D GLB model loading via Google Filament
   - *Phase 4:* Touch gestures (drag to move, twist to rotate)
   - *Phase 5:* Full room scene serialization (save/restore room layout)
-  - *Phase 6:* E-commerce cart bridge ("View Cart in Room")
+  - *Phase 6:* Catalog models load in the standalone engine (Done). The shopping app connection ("View Cart in Room") is deferred to the final integration step
   - *Phase 7:* Multiplayer shared AR sessions
   - *Phase 8:* Room persistence across app restarts
   - *Phase 9:* Realistic lighting, shadows & occlusion

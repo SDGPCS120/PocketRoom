@@ -85,6 +85,8 @@ See [ROADMAP.md](ROADMAP.md) for milestone status and [STATE.md](STATE.md) for v
 - Immutable snapshot-based Undo/Redo mechanism.
 
 ### Phase 6: E-Commerce & Cart Bridge
+> **Update 2026-12-23:** The engine loads catalog models standalone. The shopping app connection below is deferred to the final integration step, after the engine phases.
+
 - Bidirectional integration with Flutter e-commerce:
   - "View in Room" from product details.
   - "View Entire Cart" to stage all selected cart items in space simultaneously.

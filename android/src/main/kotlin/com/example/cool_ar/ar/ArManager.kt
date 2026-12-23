@@ -1,9 +1,9 @@
 package com.example.cool_ar.ar
 
 import android.app.Activity
-import android.graphics.RectF
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import com.google.ar.core.*
@@ -28,7 +28,7 @@ class ArManager internal constructor(
     private val eventEmitter: ArEventEmitter,
     private val gestures: GestureManager,
     private val touchSlop: Float,
-    private val showSelection: (RectF?) -> Unit,
+    private val showSelection: (ProjectedSelection?) -> Unit,
 ) : GLSurfaceView.Renderer {
 
     companion object {
@@ -51,6 +51,11 @@ class ArManager internal constructor(
     private val objects = ObjectRegistry(anchors)
     private val selection = SelectionManager(eventEmitter)
     private val picking = SceneProjection()
+    private val scene = SceneManager(objects, eventEmitter,
+        activeSession = { session.takeIf { sessionResumed && lastTrackingState == TrackingState.TRACKING } },
+        renderer = ::requireFurnitureRenderer,
+        beforeReplace = ::resetInteraction,
+    )
     private var duplicateId: String? = null
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
@@ -66,6 +71,8 @@ class ArManager internal constructor(
 
     // Track previous tracking state to avoid spamming events
     private var lastTrackingState: TrackingState? = null
+    private var lastTrackingLog: Pair<TrackingState, TrackingFailureReason>? = null
+    private var nextTrackingLogAt = 0L
 
     // Simple cube renderer
     private var cubeRenderer: CubeRenderer? = null
@@ -74,6 +81,9 @@ class ArManager internal constructor(
      * Called by Flutter via MethodChannel to place a cube at the next tap hit-test.
      */
     fun placeObject(color: FloatArray, size: Float) {
+        requireSceneAvailable()
+        require(size.isFinite() && size > 0 && color.all { it in 0f..1f }) { "Invalid cube dimensions or color." }
+        scene.discardArmed()
         furnitureRenderer?.disarm()
         duplicateId = null
         pendingCubeConfig = CubeConfig(color, size)
@@ -99,12 +109,9 @@ class ArManager internal constructor(
         done: (Result<FurnitureRenderer.Bounds>) -> Unit,
     ) {
         try {
-            val surface = furnitureSurface?.takeIf { it.isValid }
-                ?: error("The model display is not ready yet.")
-            val renderer = furnitureRenderer ?: FurnitureRenderer.create().also {
-                furnitureRenderer = it
-                it.setSurface(surface, surfaceWidth, surfaceHeight)
-            }
+            requireSceneAvailable()
+            scene.discardArmed()
+            val renderer = requireFurnitureRenderer()
             pendingCubeConfig = null
             duplicateId = null
             renderer.prepare(source, bytes, width, done)
@@ -113,6 +120,32 @@ class ArManager internal constructor(
         } catch (error: LinkageError) {
             done(Result.failure(error))
         }
+    }
+
+    private fun requireFurnitureRenderer(): FurnitureRenderer {
+        furnitureRenderer?.let { return it }
+        val surface = furnitureSurface?.takeIf { it.isValid }
+            ?: error("The model display is not ready yet.")
+        return FurnitureRenderer.create().also {
+            furnitureRenderer = it
+            it.setSurface(surface, surfaceWidth, surfaceHeight)
+        }
+    }
+
+    private fun requireSceneAvailable() = check(!scene.isLoading) { "A layout is loading." }
+
+    fun exportScene() = scene.export()
+
+    internal fun restoreScene(snapshot: SceneSnapshot, assets: SceneAssetLoader, done: (Result<Boolean>) -> Unit) {
+        requireSceneAvailable()
+        gestures.reset()
+        scene.restore(snapshot, assets, done)
+    }
+
+    internal fun navigateScene(offset: Int, assets: SceneAssetLoader, done: (Result<Boolean>) -> Unit) {
+        requireSceneAvailable()
+        gestures.reset()
+        scene.navigate(offset, assets, done)
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -128,7 +161,8 @@ class ArManager internal constructor(
                 session = arSession
                 val arConfig = Config(arSession).apply {
                     planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
-                    updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
+                    // Let the camera pace frame processing on the GL thread.
+                    updateMode = Config.UpdateMode.BLOCKING
                     depthMode = Config.DepthMode.DISABLED
                 }
                 arSession.configure(arConfig)
@@ -183,6 +217,14 @@ class ArManager internal constructor(
 
             // Report tracking state changes
             val currentTrackingState = camera.trackingState
+            val failureReason = camera.trackingFailureReason
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextTrackingLogAt && (currentTrackingState != lastTrackingLog?.first ||
+                    failureReason != lastTrackingLog?.second)) {
+                lastTrackingLog = currentTrackingState to failureReason
+                nextTrackingLogAt = now + 1000L
+                Log.i(TAG, "ARCore tracking: $currentTrackingState ($failureReason)")
+            }
             if (currentTrackingState != lastTrackingState) {
                 lastTrackingState = currentTrackingState
                 val stateStr = when (currentTrackingState) {
@@ -200,13 +242,13 @@ class ArManager internal constructor(
             if (tracking) {
                 camera.getViewMatrix(viewMatrix, 0)
                 picking.update(viewMatrix, projectionMatrix)
-                gestures.process(
+                if (!scene.isLoading) gestures.process(
                     picking, objects, selection, placementArmed(), touchSlop,
                     tap = { x, y -> handleTap(frame, x, y) },
                     commit = { placed -> commitTransform(currentSession, placed) },
-                )
+                ) else gestures.reset()
                 val selected = selection.id?.let { objects[it] }
-                showSelection(selected?.let(picking::outline))
+                showSelection(selected?.let(picking::selection))
             } else {
                 gestures.reset()
                 showSelection(null)
@@ -240,9 +282,19 @@ class ArManager internal constructor(
     }
 
     private fun placementArmed() =
-        pendingCubeConfig != null || duplicateId != null || furnitureRenderer?.hasArmedModel() == true
+        scene.awaitingOrigin || pendingCubeConfig != null || duplicateId != null || furnitureRenderer?.hasArmedModel() == true
 
     private fun handleTap(frame: Frame, x: Float, y: Float) {
+        if (scene.awaitingOrigin) {
+            val hit = anchors.createAtTap(frame, x, y) ?: run {
+                Log.i(TAG, "Room origin tap missed a tracked horizontal plane")
+                return
+            }
+            val pose = hit.pose
+            anchors.release(hit)
+            scene.placeAt(pose)
+            return
+        }
         if (!placementArmed()) {
             val picked = picking.pick(x, y, objects.placedObjects)
             if (picked != null || selection.id != null) {
@@ -250,7 +302,10 @@ class ArManager internal constructor(
                 return
             }
         }
-        val anchor = anchors.createAtTap(frame, x, y) ?: return
+        val anchor = anchors.createAtTap(frame, x, y) ?: run {
+            Log.i(TAG, "Placement tap missed a tracked horizontal plane")
+            return
+        }
         val original = duplicateId?.let { objects[it] }
         val modelRenderer = furnitureRenderer
         val content = try {
@@ -287,6 +342,7 @@ class ArManager internal constructor(
             placed.scale = original.scale
             eventEmitter.emitTransform(placed)
         }
+        scene.placed(placed)
         selection.select(placed.id)
         Log.i(TAG, "Placed ${if (content is PlacedContent.Furniture) "model" else "cube"}. Total objects: ${objects.placedObjects.size}")
     }
@@ -307,10 +363,12 @@ class ArManager internal constructor(
             }
         }
         eventEmitter.emitTransform(placed)
+        scene.transformed(placed)
         Log.i(TAG, "Transformed object ${placed.id}: yaw=${placed.yaw}, scale=${placed.scale}, moved=$moved")
     }
 
     fun duplicateSelected(): Boolean {
+        requireSceneAvailable()
         val id = selection.id ?: return false
         if (objects[id] == null) return false
         pendingCubeConfig = null
@@ -325,22 +383,36 @@ class ArManager internal constructor(
     }
 
     fun removeObject(id: String): Boolean {
+        requireSceneAvailable()
         val removed = objects.remove(id) ?: return false
         releaseModel(removed)
         if (selection.id == id) selection.select(null)
         if (duplicateId == id) duplicateId = null
         eventEmitter.emitObjectRemoved(id)
+        scene.removed(id)
         Log.i(TAG, "Removed object. Total objects: ${objects.placedObjects.size}")
         return true
     }
 
-    fun clearObjects(): Int {
+    private fun resetInteraction() {
         gestures.reset()
         selection.select(null)
         showSelection(null)
         duplicateId = null
         pendingCubeConfig = null
         furnitureRenderer?.disarm()
+    }
+
+    fun clearObjects(): Int {
+        requireSceneAvailable()
+        scene.discardArmed()
+        val count = clearRegistry()
+        scene.cleared()
+        return count
+    }
+
+    private fun clearRegistry(): Int {
+        resetInteraction()
         val removed = objects.clear()
         for (placed in removed) releaseModel(placed)
         if (removed.isNotEmpty()) {
@@ -374,13 +446,17 @@ class ArManager internal constructor(
         showSelection(null)
         if (!sessionResumed) return
         sessionResumed = false
+        lastTrackingState = null
+        lastTrackingLog = null
+        nextTrackingLogAt = 0L
         cameraTextureBound = false
         displayRotationHelper?.onPause()
         session?.pause()
     }
 
     fun destroy() {
-        clearObjects()
+        scene.close()
+        clearRegistry()
         furnitureRenderer?.destroy()
         furnitureRenderer = null
         pause()
